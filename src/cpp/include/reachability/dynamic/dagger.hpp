@@ -39,8 +39,23 @@ public:
     // estimate's caveats (no accounting for unordered_map/vector per-node overhead).
     std::size_t index_size_bytes() const;
 
-    /* update ops (insert_edge, remove_edge, insert_vertex, remove_vertex) are added
-       in later tasks. */
+    // Update (paper §5.1): add (u,v) to E. u,v must already be known vertices (added
+    // via build(), or a later insert_vertex()) -- Representative::find asserts this in
+    // debug builds. s=find(u), t=find(v); s==t is an internal edge (nothing to the
+    // DAG/labels). Otherwise, per Remark 1, the insert merges SCCs iff t already
+    // reaches s:
+    //   - no cycle: (s,t) is added to E_DAG (bumping its multiplicity), and s's label
+    //     is enlarged to cover t (then propagated to s's ancestors) if it doesn't
+    //     already.
+    //   - cycle: every rep genuinely on a real E_DAG path t -> ... -> s merges into the
+    //     largest-by-size member (`center`); E_DAG is rewired so every edge that
+    //     touched a merged member now touches `center` instead (multiplicities summed,
+    //     now-internal edges/self-loops dropped); `center` inherits t's label (Remark
+    //     2: L_t already subsumes every merged member) and that label is propagated to
+    //     center's ancestors; the absorbed reps' labels are erased.
+    //
+    // remove_edge, insert_vertex, remove_vertex are added in later tasks.
+    void insert_edge(vertex_t u, vertex_t v);
 
 private:
     static uint64_t key(vertex_t a, vertex_t b) { return (uint64_t(a) << 32) | b; }

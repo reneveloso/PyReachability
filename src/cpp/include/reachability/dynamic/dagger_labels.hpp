@@ -49,6 +49,13 @@ public:
                        const std::unordered_map<vertex_t, uint32_t>& scc_size,
                        int64_t global_end);
 
+    // Overwrite `dst`'s label with a copy of `src`'s (paper §5.1, Remark 2: after an
+    // SCC merge, the chosen center inherits the label of the rep whose reachability
+    // triggered the merge -- that rep's label already subsumes every member being
+    // folded in, so this is cheaper than recomputing from scratch). `src` must already
+    // have a label; `dst` need not (this also serves to give a rep its first label).
+    void set_label_from(vertex_t dst, vertex_t src);
+
     // Drop `r`'s label (paper §5.3, vertex/SCC removal).
     void erase(vertex_t r);
 

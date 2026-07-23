@@ -127,6 +127,10 @@ void DaggerLabels::add_singleton(vertex_t r, const std::vector<vertex_t>& out_re
     lab_[r] = std::move(row);
 }
 
+void DaggerLabels::set_label_from(vertex_t dst, vertex_t src) {
+    lab_[dst] = lab_.at(src);   // copy; creates dst's entry if it didn't already have one
+}
+
 void DaggerLabels::erase(vertex_t r) {
     lab_.erase(r);
 }
