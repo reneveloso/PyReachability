@@ -178,6 +178,40 @@ TEST_CASE("dagger_labels: add_singleton with no out-neighbours sits at [global_e
     }
 }
 
+TEST_CASE("dagger_labels: max_end reflects growth from enlarge_to_cover and propagate_up") {
+    // Regression companion to test_dagger.cpp's "a childless insert_vertex's floor
+    // reflects growth from an earlier insert_edge": max_end() is the mechanism that
+    // test relies on, so pin it directly at the DaggerLabels level too. Chain 0->1->2,
+    // plus a disconnected root 3 (so growth genuinely has to propagate, same shape as
+    // "propagate_up climbs to the grandparent" above).
+    DynamicGraph g;
+    for (vertex_t v : {0u,1u,2u,3u}) g.dag_add_vertex(v);
+    g.dag_add_edge(0,1); g.dag_add_edge(1,2);
+    std::unordered_map<vertex_t,uint32_t> size = {{0,1},{1,1},{2,1},{3,1}};
+    DaggerLabels lab(1);
+    lab.assign_initial(g, {0,1,2,3}, size, /*seed=*/1);
+
+    // Right after assign_initial, max_end() must already equal the largest e() written
+    // (not 0, and not understated).
+    int64_t expect = std::max({lab.e(0,0), lab.e(1,0), lab.e(2,0), lab.e(3,0)});
+    CHECK(lab.max_end() == expect);
+
+    int64_t before = lab.max_end();
+
+    // Widen 2 to cover 3 (a rep well outside 2's own subtree, so this is a genuine
+    // change) and propagate up through 1 to 0.
+    lab.enlarge_to_cover(2, 3);
+    lab.propagate_up(g, 2);
+
+    // max_end() must never be less than any individual rep's own end...
+    for (vertex_t v : {0u,1u,2u,3u})
+        CHECK(lab.max_end() >= lab.e(v, 0));
+    // ...and it must actually have grown to reflect the propagated widening, not just
+    // stayed pinned at its pre-growth value.
+    CHECK(lab.max_end() > before);
+    CHECK(lab.max_end() == lab.e(0, 0));   // 0 (the climb's top) now holds the new max
+}
+
 TEST_CASE("dagger_labels: erase drops a rep's label") {
     DynamicGraph g;
     g.dag_add_vertex(7);

@@ -16,6 +16,16 @@ public:
     int64_t b(vertex_t r, int i) const { return lab_.at(r)[i]; }
     int64_t e(vertex_t r, int i) const { return lab_.at(r)[k_ + i]; }
 
+    // High-water mark of every `e`-coordinate this store has ever written, across every
+    // rep and every dimension (paper §5.3's "largest existing end value"). Monotonic
+    // non-decreasing -- it is never lowered on erase/split/merge, matching the same
+    // "safe floor, may over-approximate" semantics the old façade-side global_end_ had.
+    // Callers use this to place a childless new vertex's label strictly past every
+    // label that currently exists (or ever has), so it can never be spuriously nested
+    // inside a since-grown ancestor's interval. Updated at every site in this class
+    // that writes an `e`-coordinate (see the private `note_end` helper).
+    int64_t max_end() const { return max_end_; }
+
     // Property 1 test: L_s subsumes L_t in every dimension.
     bool subsumes(vertex_t s, vertex_t t) const;
 
@@ -70,8 +80,14 @@ private:
                            const std::unordered_map<vertex_t, uint32_t>& scc_size,
                            uint32_t seed, const std::vector<int64_t>& start_ctr);
 
+    // Single choke point for max_end_'s bookkeeping: every method that writes an
+    // `e`-coordinate funnels the written value through here, so no write site can
+    // forget to fold its contribution in (see max_end()'s doc comment above).
+    void note_end(int64_t written_end) { max_end_ = std::max(max_end_, written_end); }
+
     int k_;
     std::unordered_map<vertex_t, std::vector<int64_t>> lab_;
+    int64_t max_end_ = 0;
 };
 
 } // namespace reachability::dynamic

@@ -110,16 +110,15 @@ void Dagger::build(const std::vector<vertex_t>& vertices,
         mult_[key(s, t)]++;
     }
 
-    // (5) k relaxed interval labels over the condensation (paper §4.2).
+    // (5) k relaxed interval labels over the condensation (paper §4.2). This also
+    // establishes lab_'s own max_end() high-water mark (DaggerLabels::assign_initial
+    // funnels every written end through its note_end helper) -- the childless-insert
+    // floor insert_vertex() reads from directly, with no façade-side mirror to keep in
+    // sync.
     std::unordered_set<vertex_t> rep_set;
     for (vertex_t v : vertices) rep_set.insert(r_.find(v));
     std::vector<vertex_t> reps(rep_set.begin(), rep_set.end());
     lab_.assign_initial(g_, reps, scc_size_, seed_);
-
-    global_end_ = 0;
-    for (vertex_t rep : reps)
-        for (int i = 0; i < k_; ++i)
-            global_end_ = std::max(global_end_, lab_.e(rep, i));
 }
 
 bool Dagger::reachable(vertex_t u, vertex_t v) {
@@ -370,10 +369,15 @@ void Dagger::insert_vertex(vertex_t v) {
     // Childless new vertex: paper §5.3 places it at the bottom-right of every
     // dimension, past every existing label, so no ancestor needs re-enlarging (nothing
     // points to `v` yet -- edges are added afterwards via insert_edge, which handles
-    // its own enlarge_to_cover/propagate_up when that happens).
-    lab_.add_singleton(v, /*out_reps=*/{}, scc_size_, global_end_);
-    global_end_ += 1;   // the coordinate just consumed (global_end_+1, per add_singleton's
-                         // own formula) becomes the new floor for the next childless insert.
+    // its own enlarge_to_cover/propagate_up when that happens). The floor is read
+    // straight from lab_.max_end() -- the label store's own high-water mark, updated at
+    // every end-write site (assign_initial, enlarge_to_cover/propagate_up,
+    // relabel_split, add_singleton, set_label_from) -- instead of a façade-side mirror
+    // that would need to be kept in sync with every one of those sites by hand.
+    // add_singleton's own write below folds v's freshly-placed end back into
+    // lab_.max_end() (via its own note_end call), so the very next insert_vertex()
+    // automatically floors past this one -- no separate bump needed here.
+    lab_.add_singleton(v, /*out_reps=*/{}, scc_size_, lab_.max_end());
 }
 
 void Dagger::remove_vertex(vertex_t v) {

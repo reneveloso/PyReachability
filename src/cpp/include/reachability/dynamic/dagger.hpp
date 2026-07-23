@@ -88,10 +88,13 @@ public:
     // Precondition: `v` is not already known (r_.contains(v) == false). Makes `v` its
     // own singleton set/DAG node/SCC (size 1), and gives it a fresh label: since it has
     // no children yet, it sits at the bottom-right of every dimension --
-    // [global_end_, global_end_+1) -- past every existing label, so Property 1 cannot
-    // be violated by a stale ancestor failing to subsume it. global_end_ is then bumped
-    // past the coordinate just consumed, so the next childless insert doesn't collide
-    // with this one.
+    // [lab_.max_end(), lab_.max_end()+1) at the time of the call -- past every existing
+    // (or ever-existed) label, so Property 1 cannot be violated by a stale ancestor
+    // failing to subsume it. lab_.max_end() is the label store's own high-water mark,
+    // updated at every end-write site (including insert_edge's
+    // enlarge_to_cover/propagate_up growth), so this floor can never go stale the way a
+    // façade-side mirror could -- see .superpowers/sdd/task-7-report.md's "Fix:
+    // global_end_ maintenance" section for the bug this replaced.
     void insert_vertex(vertex_t v);
 
     // Update (paper §5.3): remove vertex `v`. Precondition: `v` is isolated in E (no
@@ -114,7 +117,6 @@ private:
     std::unordered_map<vertex_t, uint32_t> scc_size_;
     int k_;
     uint32_t seed_;
-    int64_t global_end_ = 0;
 };
 
 } // namespace reachability::dynamic

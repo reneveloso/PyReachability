@@ -257,7 +257,8 @@ TEST_CASE("dagger: insert_vertex gives a childless vertex a real label, not a ze
 
 TEST_CASE("dagger: insert_vertex places successive isolated vertices at increasing coordinates") {
     // Two childless vertices inserted back-to-back must not collide on the same
-    // [global_end, global_end+1) slot -- global_end_ has to advance between them, or
+    // [lab_.max_end(), lab_.max_end()+1) slot -- the first insert's own add_singleton
+    // write has to fold back into lab_.max_end() before the second insert reads it, or
     // the second insert's label would nest/equal the first's and corrupt subsumes()
     // for anything built on top of them later.
     Dagger d(2,1);
@@ -299,4 +300,41 @@ TEST_CASE("dagger: insert_vertex then remove_vertex without ever connecting it i
     CHECK_FALSE(d.labels().has(2));
     CHECK_FALSE(d.graph().has_vertex(2));
     CHECK(d.reachable(0,1));   // untouched
+}
+
+TEST_CASE("dagger: a childless insert_vertex's floor reflects growth from an earlier insert_edge") {
+    // Regression for a reviewed bug: the childless-vertex floor (paper §5.3: "the
+    // largest existing end value") used to live in a façade-side global_end_ that was
+    // only bumped inside build()/insert_vertex() -- NOT when insert_edge grows a label
+    // via enlarge_to_cover/propagate_up. That let a later insert_vertex place a new
+    // childless vertex's label INSIDE an already-grown ancestor's interval, corrupting
+    // subsumes() between two genuinely unrelated vertices.
+    //
+    // Hand-verified at k=1, seed=1 (deterministic, single post-order pass):
+    //   build({0,1}, {{0,1}})   -> label(1)=[0,1), label(0)=[0,2)
+    //   insert_vertex(2)        -> label(2)=[2,3)
+    //   insert_edge(1,2)        -> enlarge_to_cover(1,2) grows label(1) to [0,4);
+    //                               propagate_up grows label(0) to [0,5)
+    //   insert_vertex(3)        -> with the bug, still floors at the stale
+    //                               facade global_end_=3, landing 3 at [3,4) --
+    //                               NESTED inside 1's grown [0,4) -- subsumes(1,3)
+    //                               spuriously true even though 1 cannot reach 3.
+    Dagger d(1, 1);
+    d.build({0,1}, {{0,1}});
+    d.insert_vertex(2);
+    d.insert_edge(1,2);
+    d.insert_vertex(3);
+
+    // 3 must not be spuriously subsumed by either grown ancestor.
+    CHECK_FALSE(d.labels().subsumes(1,3));
+    CHECK_FALSE(d.labels().subsumes(0,3));
+
+    // reachable() answers must all still be correct (this alone does NOT catch the
+    // bug -- the pruned DFS tolerates a spurious subsumes -- but must keep holding).
+    CHECK(d.reachable(0,2));
+    CHECK(d.reachable(1,2));
+    CHECK_FALSE(d.reachable(0,3));
+    CHECK_FALSE(d.reachable(1,3));
+    CHECK_FALSE(d.reachable(2,3));
+    CHECK_FALSE(d.reachable(3,2));
 }

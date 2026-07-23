@@ -27,10 +27,15 @@ void DaggerLabels::enlarge_to_cover(vertex_t s, vertex_t t) {
     for (int i = 0; i < k_; ++i) {
         ls[i] = std::min(ls[i], lt[i]);                    // b(s,i) = min(b(s,i), b(t,i))
         ls[k_ + i] = std::max(ls[k_ + i], lt[k_ + i] + 1);  // e(s,i) = max(e(s,i), e(t,i)+1)
+        note_end(ls[k_ + i]);
     }
 }
 
 void DaggerLabels::propagate_up(const DynamicGraph& g, vertex_t s) {
+    // Every `e`-coordinate this function writes goes through enlarge_to_cover below,
+    // which already funnels through note_end -- so max_end_ tracks this climb's growth
+    // for free, with no separate bookkeeping needed here.
+    //
     // Simple convergent version (paper §5.1.2 "Label Maintenance"): once s's label has
     // grown, walk its ancestors and re-enlarge any parent that no longer subsumes one
     // of its DAG-successors. Growing a parent can in turn break subsumption between
@@ -87,6 +92,8 @@ void DaggerLabels::assign_initial(const DynamicGraph& g, const std::vector<verte
                                   uint32_t seed) {
     lab_.clear();
     for (vertex_t r : reps) lab_.emplace(r, std::vector<int64_t>(2 * static_cast<std::size_t>(k_), 0));
+    // The real `e`-coordinate writes -- and thus max_end_'s bookkeeping -- happen
+    // inside post_order_assign below, via its own note_end call.
     post_order_assign(g, reps, scc_size, seed, std::vector<int64_t>(static_cast<std::size_t>(k_), 0));
 }
 
@@ -95,7 +102,9 @@ void DaggerLabels::relabel_split(const DynamicGraph& g, const std::vector<int64_
                                  const std::unordered_map<vertex_t, uint32_t>& scc_size,
                                  uint32_t seed) {
     // Reset (or create) an entry for every rep being relabelled; anything outside
-    // `clist` is left completely untouched.
+    // `clist` is left completely untouched. The reset writes 0s, which can only ever
+    // be <= max_end_'s current value, so it does not need its own note_end call --
+    // the REAL end values post_order_assign computes below are what get tracked.
     for (vertex_t r : clist) lab_[r] = std::vector<int64_t>(2 * static_cast<std::size_t>(k_), 0);
     post_order_assign(g, clist, scc_size, seed, parent_start);
 }
@@ -111,6 +120,7 @@ void DaggerLabels::add_singleton(vertex_t r, const std::vector<vertex_t>& out_re
         for (int i = 0; i < k_; ++i) {
             row[i] = global_end;
             row[k_ + i] = global_end + 1;
+            note_end(row[k_ + i]);
         }
     } else {
         for (int i = 0; i < k_; ++i) {
@@ -122,13 +132,20 @@ void DaggerLabels::add_singleton(vertex_t r, const std::vector<vertex_t>& out_re
             }
             row[i] = mn;
             row[k_ + i] = mx;
+            note_end(row[k_ + i]);
         }
     }
     lab_[r] = std::move(row);
 }
 
 void DaggerLabels::set_label_from(vertex_t dst, vertex_t src) {
-    lab_[dst] = lab_.at(src);   // copy; creates dst's entry if it didn't already have one
+    const auto& copied = (lab_[dst] = lab_.at(src));   // copy; creates dst's entry if it
+                                                        // didn't already have one
+    // Defense in depth: src's ends were already folded into max_end_ when THEY were
+    // originally written, so this is logically redundant today -- but it keeps this
+    // method self-sufficient against future changes to how/when src's label got here,
+    // per the "no end-write path can miss updating max_end_" invariant.
+    for (int i = 0; i < k_; ++i) note_end(copied[k_ + i]);
 }
 
 void DaggerLabels::erase(vertex_t r) {
@@ -207,6 +224,7 @@ void DaggerLabels::post_order_assign(const DynamicGraph& g, const std::vector<ve
                 int64_t mx = ctr;
                 for (vertex_t c : children) mx = std::max(mx, lab_.at(c)[k_ + i] + 1);
                 row[k_ + i] = mx;
+                note_end(mx);
 
                 visited.insert(r);
                 stack.pop_back();
