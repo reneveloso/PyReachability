@@ -57,6 +57,36 @@ public:
     // remove_edge, insert_vertex, remove_vertex are added in later tasks.
     void insert_edge(vertex_t u, vertex_t v);
 
+    // Update (paper §5.2): remove (u,v) from E. No-op if (u,v) is not in E. s=find(u),
+    // t=find(v):
+    //   - inter-SCC (s!=t): (u,v) was one of possibly several E edges contributing to
+    //     the (s,t) DAG edge's multiplicity -- decrement it, and only drop the DAG edge
+    //     (and its mult_ entry) once the count hits zero. Labels are left untouched
+    //     (§5.2.2): removing an edge can only ever make a label too WIDE (a false
+    //     positive on subsumes, which the pruned DFS in reachable() still resolves
+    //     correctly), never too narrow, so Property 1 (no false negative) is preserved
+    //     without any relabeling work here.
+    //   - intra-SCC (s==t): the component may have just split. Its members are found by
+    //     scanning the digraph for every vertex whose representative is s (union-find
+    //     has no reverse index -- same O(|V|) trade-off documented for Feline-PK's own
+    //     remove_edge/split_component). A plain tarjan_within over those members decides
+    //     it: one partition means no split (labels/DAG untouched); more than one means a
+    //     real split, and the old rep's E_DAG/mult_/label entries are torn down and
+    //     rebuilt from scratch for the new reps (one per partition, paper §5.2.1) by
+    //     re-scanning every E edge touching the old members. The new reps are then
+    //     relabeled (paper §5.2.2's relabel_split, seeded from the old rep's own start so
+    //     the split keeps coordinates inside the old range where possible), and any new
+    //     rep whose end now overflows that old range is propagated up to its ancestors
+    //     so Property 1 keeps holding above the split.
+    //
+    //     This uses PLAIN tarjan_within over the WHOLE old component, not the paper's
+    //     pruned extractComponents (§5.2.1: early stop on reaching v, bottom-up parent
+    //     queue) -- both yield the identical partition; the pruned version is a
+    //     performance-only refinement, deferred (see docs/methods.md known limits).
+    //
+    // insert_vertex, remove_vertex are added in a later task.
+    void remove_edge(vertex_t u, vertex_t v);
+
 private:
     static uint64_t key(vertex_t a, vertex_t b) { return (uint64_t(a) << 32) | b; }
 

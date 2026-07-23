@@ -240,6 +240,124 @@ void Dagger::insert_edge(vertex_t u, vertex_t v) {
     for (vertex_t m : members) if (m != center) lab_.erase(m);
 }
 
+void Dagger::remove_edge(vertex_t u, vertex_t v) {
+    if (!g_.has_edge(u, v)) return;   // no-op: the edge is not there
+    g_.remove_edge(u, v);
+    vertex_t s = r_.find(u), t = r_.find(v);
+
+    if (s != t) {
+        // Inter-SCC (paper §5.2.2): (u,v) was one of possibly several E edges
+        // contributing to the (s,t) DAG edge's multiplicity -- decrement it, and drop
+        // the DAG edge itself only once every contributing E edge is gone. Labels are
+        // left untouched: shrinking the DAG can at worst leave a label too wide (a false
+        // positive subsumes() the pruned DFS in reachable() still resolves correctly),
+        // never too narrow, so Property 1 (no false negative) needs no repair here.
+        auto it = mult_.find(key(s, t));
+        if (it == mult_.end()) return;   // defensive: matches the invariant (established
+                                          // by build(), preserved by insert_edge) that
+                                          // every live DAG edge has a mult_ entry
+        if (--it->second <= 0) {
+            g_.dag_remove_edge(s, t);
+            mult_.erase(it);
+        }
+        return;
+    }
+
+    // Intra-SCC: the component may have just split. Collect its members by scanning the
+    // digraph -- union-find alone cannot list a set's members (same O(|V|) trade-off as
+    // FelinePK::split_component; a per-component member list would make this O(1) but is
+    // not implemented until profiling asks for it).
+    std::vector<vertex_t> M;
+    for (const auto& kv : g_.out_all()) {
+        vertex_t w = kv.first;
+        if (r_.contains(w) && r_.find(w) == s) M.push_back(w);
+    }
+
+    std::vector<std::vector<vertex_t>> partitions = tarjan_within(g_, M);
+    if (partitions.size() == 1) return;   // still one SCC: labels/DAG/mult_ untouched
+
+    // Split. Snapshot the old rep's label interval BEFORE any mutation: relabel_split
+    // seeds the new reps' counters from parent_start (paper §5.2.2, keeping the split
+    // components inside the parent's old coordinate range where possible), and the
+    // propagate_up-trigger check below needs the old end to compare against.
+    std::vector<int64_t> parent_start(static_cast<std::size_t>(k_));
+    std::vector<int64_t> parent_end(static_cast<std::size_t>(k_));
+    for (int i = 0; i < k_; ++i) {
+        parent_start[i] = lab_.b(s, i);
+        parent_end[i] = lab_.e(s, i);
+    }
+
+    r_.repartition(partitions);   // each partition re-rooted at its first element
+                                   // (postcondition: find(m) == partition[0] for every m)
+
+    scc_size_.erase(s);
+    std::vector<vertex_t> new_reps;
+    new_reps.reserve(partitions.size());
+    for (const auto& part : partitions) {
+        vertex_t rep = part[0];
+        scc_size_[rep] = static_cast<uint32_t>(part.size());
+        new_reps.push_back(rep);
+    }
+
+    lab_.erase(s);   // the old rep is no longer a rep of anything (paper §5.2.2)
+
+    // Drop every stale E_DAG edge/mult_ entry that touched the old rep `s` -- the whole
+    // component funneled through the single rep `s` before the split (M = {x:
+    // find(x)==s} by construction), so these are the only entries that could possibly be
+    // wrong now. Snapshot first: dag_remove_edge below would otherwise mutate the
+    // VertexSet out from under this loop (same hazard insert_edge's merge rewiring
+    // guards against).
+    std::vector<vertex_t> old_succ(g_.dag_succ(s).begin(), g_.dag_succ(s).end());
+    std::vector<vertex_t> old_pred(g_.dag_pred(s).begin(), g_.dag_pred(s).end());
+    for (vertex_t c : old_succ) { g_.dag_remove_edge(s, c); mult_.erase(key(s, c)); }
+    for (vertex_t p : old_pred) { g_.dag_remove_edge(p, s); mult_.erase(key(p, s)); }
+    g_.dag_remove_vertex(s);
+
+    for (vertex_t rep : new_reps) g_.dag_add_vertex(rep);
+
+    // Rebuild E_DAG among the new reps and between them and the rest, from scratch, by
+    // re-scanning every E edge touching M (mirrors build()'s own step 4: an E edge whose
+    // two endpoints now resolve to different reps contributes one to that pair's
+    // multiplicity). Scanning succ+pred of every member of M finds every such edge
+    // exactly once each -- except an edge with BOTH endpoints in M, which succ(tail) and
+    // pred(head) would otherwise both report, hence the `seen` dedup (same pattern as
+    // insert_edge's merge-rewiring snapshot).
+    std::unordered_set<uint64_t> seen;
+    std::unordered_map<uint64_t, int> new_mult;
+    for (vertex_t x : M) {
+        for (vertex_t w : g_.succ(x)) {
+            if (!seen.insert(key(x, w)).second) continue;
+            vertex_t na = r_.find(x), nb = r_.find(w);
+            if (na != nb) new_mult[key(na, nb)]++;
+        }
+        for (vertex_t p : g_.pred(x)) {
+            if (!seen.insert(key(p, x)).second) continue;
+            vertex_t na = r_.find(p), nb = r_.find(x);
+            if (na != nb) new_mult[key(na, nb)]++;
+        }
+    }
+    for (auto& [nk, cnt] : new_mult) {
+        vertex_t na = static_cast<vertex_t>(nk >> 32);
+        vertex_t nb = static_cast<vertex_t>(nk & 0xffffffffu);
+        g_.dag_add_edge(na, nb);
+        mult_[nk] = cnt;
+    }
+
+    // Relabel the new reps (paper §5.2.2): a fresh post-order pass over just `new_reps`,
+    // seeded from the parent's own old start so the split components keep coordinates
+    // inside the parent's old range where possible.
+    lab_.relabel_split(g_, parent_start, new_reps, scc_size_, seed_);
+
+    // Any new rep whose end now overflows the parent's old interval needs its ancestors
+    // re-enlarged to keep Property 1 (subsumption) holding all the way up.
+    for (vertex_t rep : new_reps) {
+        bool exceeds = false;
+        for (int i = 0; i < k_; ++i)
+            if (lab_.e(rep, i) > parent_end[i]) { exceeds = true; break; }
+        if (exceeds) lab_.propagate_up(g_, rep);
+    }
+}
+
 std::size_t Dagger::index_size_bytes() const {
     // Estimate only (mirrors FelinePK::index_size_bytes's caveats: no accounting for
     // unordered_map's internal per-node overhead). Covers the label store, the

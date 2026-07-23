@@ -110,6 +110,112 @@ TEST_CASE("dagger: merge assigns center the label of t (Remark 2), which subsume
     CHECK(d.reachable(0, 3));   // only passes if center's label came from t (wide), not s (narrow)
 }
 
+TEST_CASE("dagger: remove inter-SCC edge drops reachability") {
+    Dagger d(2,1);
+    d.build({0,1,2}, {{0,1},{1,2}});
+    CHECK(d.reachable(0,2));
+    d.remove_edge(1,2);
+    CHECK_FALSE(d.reachable(1,2));
+    CHECK_FALSE(d.reachable(0,2));
+    CHECK(d.reachable(0,1));
+}
+
+TEST_CASE("dagger: removing a cycle edge splits the SCC") {
+    Dagger d(2,1);
+    d.build({0,1,2}, {{0,1},{1,2},{2,0}});   // one SCC
+    CHECK(d.reachable(2,0));
+    d.remove_edge(2,0);                        // breaks the cycle -> chain 0->1->2
+    CHECK(d.reachable(0,2));
+    CHECK_FALSE(d.reachable(2,0));
+    CHECK_FALSE(d.reachable(1,0));
+}
+
+TEST_CASE("dagger: parallel edges use multiplicity (no early DAG-edge drop)") {
+    // Two input edges between SCCs {0} and {1,2 folded}: 0->1 and 0->2, both landing on
+    // the same (0, rep{1,2}) DAG edge via build()'s own summing (step 4), so it starts
+    // at multiplicity 2.
+    Dagger d(2,1);
+    d.build({0,1,2}, {{0,1},{0,2},{1,2},{2,1}});  // 1,2 form an SCC; two edges 0->{1,2}
+    CHECK(d.reachable(0,1));
+    d.remove_edge(0,1);        // one of the two parallel DAG edges
+    CHECK(d.reachable(0,1));   // still reachable via 0->2 (same SCC as 1)
+    d.remove_edge(0,2);        // now the last one
+    CHECK_FALSE(d.reachable(0,1));
+}
+
+TEST_CASE("dagger: merge-summed multiplicity survives one of its two contributing removals") {
+    // insert_edge's cycle-closing merge branch SUMS multiplicities when two different
+    // redirected edges collapse onto the same (center, external) DAG pair (this is the
+    // exact graph used by "SCC merge rewires E_DAG, redirecting parallel edges to the
+    // same external successor" above -- confirmed by hand-tracing insert_edge's merge
+    // rewiring loop: touching edges (0,3) and (1,3), both mult 1, both redirect to
+    // (center=0, 3), giving new_mult[key(0,3)] = 1 + 1 = 2 via the `+=` line).
+    // Unlike the brief's "parallel edges" test above -- which gets its multiplicity-2
+    // DAG edge straight from build()'s own step-4 summing, never touching insert_edge's
+    // merge-rewiring `+=` at all -- THIS test's multiplicity 2 can ONLY come from that
+    // merge summing line, so it is the one that actually exercises (and can catch a
+    // regression in) Task 5's insert_edge merge-sum path via remove_edge's decrement.
+    Dagger d(1,1);
+    d.build({0,1,2,3}, {{0,1},{1,2},{0,3},{1,3}});
+    d.insert_edge(2,0);          // merges {0,1,2} into center 0; DAG edge (0,3) now
+                                  // carries multiplicity 2
+    REQUIRE(d.reachable(0,3));
+    d.remove_edge(0,3);          // drains one contributor: 2 -> 1
+    CHECK(d.reachable(0,3));     // MUST survive -- only fails if mult was wrongly 1
+    d.remove_edge(1,3);          // drains the last contributor: 1 -> 0
+    CHECK_FALSE(d.reachable(0,3));   // now genuinely gone
+}
+
+TEST_CASE("dagger: remove_edge on a rep pair absent from mult_ is a defensive no-op") {
+    // s != t but there was never a live DAG edge between them (e.g. the two vertices
+    // were always in different SCCs with no direct E edge) -- removing a nonexistent
+    // (u,v) edge is already a no-op via the has_edge guard, so this just confirms the
+    // guard fires before touching mult_/E_DAG at all.
+    Dagger d(2,1);
+    d.build({0,1,2}, {{0,1},{1,2}});
+    d.remove_edge(0,2);          // (0,2) was never in E
+    CHECK(d.reachable(0,2));     // untouched: still 0->1->2
+}
+
+TEST_CASE("dagger: a split component's ancestor keeps reaching the surviving members") {
+    // {1,2,3} is one SCC (cycle 1->2->3->1); 0 is an ancestor into it, 2->4 is an exit
+    // out of it to a sink. Breaking edge (3,1) turns the cycle into a chain 1->2->3
+    // (three singleton SCCs) -- this exercises the split's E_DAG rebuild across BOTH an
+    // incoming (0->1) and outgoing (2->4) edge, plus the ancestor 0's own label/DAG
+    // reach into the now-split-apart members.
+    Dagger d(2,1);
+    d.build({0,1,2,3,4}, {{0,1},{1,2},{2,3},{3,1},{2,4}});
+    REQUIRE(d.reachable(0,4));
+    REQUIRE(d.reachable(3,1));   // same SCC, pre-split
+    REQUIRE(d.reachable(3,4));   // same SCC as 2, which reaches 4
+
+    d.remove_edge(3,1);          // breaks the cycle -> chain 1->2->3, branch 2->4
+
+    CHECK(d.reachable(0,4));     // ancestor still reaches through the (now-split) chain
+    CHECK(d.reachable(0,3));
+    CHECK(d.reachable(1,3));
+    CHECK_FALSE(d.reachable(3,1));   // the removed direction: no longer a cycle
+    CHECK_FALSE(d.reachable(3,4));   // 3 has no outgoing edge anymore; 4 was only
+                                      // reachable via 2
+}
+
+TEST_CASE("dagger: split's E_DAG rebuild does not double-count an inter-partition edge's multiplicity") {
+    // After a split, an E edge with BOTH endpoints in the old component M is found by
+    // the rebuild scan from TWO directions -- once via its tail's succ(), once via its
+    // head's pred() -- and must be deduped (`seen` in the implementation) so it
+    // contributes multiplicity 1, not 2, to its new (rep,rep) pair. Without the dedup,
+    // a SINGLE real E edge would survive TWO remove_edge calls instead of one -- a false
+    // positive on reachability after the first.
+    Dagger d(2,1);
+    d.build({0,1,2}, {{0,1},{1,2},{2,0}});   // one SCC
+    d.remove_edge(2,0);                        // splits into three singletons, chain
+                                                // 0->1->2; rebuild sees E edge (0,1) and
+                                                // (1,2), each from BOTH directions
+    REQUIRE(d.reachable(0,1));
+    d.remove_edge(0,1);        // the ONLY real E edge between these two reps
+    CHECK_FALSE(d.reachable(0,1));   // must drop after exactly one removal, not two
+}
+
 TEST_CASE("dagger: insert_edge's no-cycle branch propagates the enlarged label up two ancestor levels") {
     // Hand-verified at k=1, seed=1: chain 0->1->2 labels as
     //   label(0)=[0,3) label(1)=[0,2) label(2)=[0,1)
