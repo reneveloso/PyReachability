@@ -23,6 +23,15 @@ public:
     void assign_initial(const DynamicGraph& g, const std::vector<vertex_t>& reps,
                         const std::unordered_map<vertex_t, uint32_t>& scc_size, uint32_t seed);
 
+    // Widen L_s, elementwise, to also cover L_t: b(s,i)=min(b(s,i),b(t,i)),
+    // e(s,i)=max(e(s,i),e(t,i)+1) for all i (paper §5.1.2).
+    void enlarge_to_cover(vertex_t s, vertex_t t);
+
+    // Call after `s`'s label grew (e.g. via enlarge_to_cover): walk ancestors of `s`
+    // via dag_pred, enlarging each parent to cover its children so Property 1 (every
+    // DAG edge's label subsumption) holds again all the way to the sub-DAG roots.
+    void propagate_up(const DynamicGraph& g, vertex_t s);
+
     std::size_t size_bytes() const;
 
 private:

@@ -1,6 +1,7 @@
 #include "reachability/dynamic/dagger_labels.hpp"
 
 #include <algorithm>
+#include <deque>
 #include <limits>
 #include <random>
 #include <unordered_set>
@@ -17,6 +18,56 @@ bool DaggerLabels::subsumes(vertex_t s, vertex_t t) const {
         if (lt[k_ + i] > ls[k_ + i]) return false;     // e_t > e_s: fails on dim i
     }
     return true;
+}
+
+void DaggerLabels::enlarge_to_cover(vertex_t s, vertex_t t) {
+    if (s == t) return;                          // covering itself is a no-op
+    auto& ls = lab_.at(s);
+    const auto& lt = lab_.at(t);
+    for (int i = 0; i < k_; ++i) {
+        ls[i] = std::min(ls[i], lt[i]);                    // b(s,i) = min(b(s,i), b(t,i))
+        ls[k_ + i] = std::max(ls[k_ + i], lt[k_ + i] + 1);  // e(s,i) = max(e(s,i), e(t,i)+1)
+    }
+}
+
+void DaggerLabels::propagate_up(const DynamicGraph& g, vertex_t s) {
+    // Simple convergent version (paper §5.1.2 "Label Maintenance"): once s's label has
+    // grown, walk its ancestors and re-enlarge any parent that no longer subsumes one
+    // of its DAG-successors. Growing a parent can in turn break subsumption between
+    // that parent and *its* parents, so a changed parent's own predecessors are pushed
+    // back onto the work queue. This terminates because b/e coordinates only ever grow
+    // (enlarge_to_cover is a pointwise min/max) and are bounded by the counter range
+    // fixed by assign_initial, so no branch can be re-enlarged forever; once a parent
+    // already subsumes all its children the branch stops climbing.
+    //
+    // The paper (and DGRAIL's propagateUp/propagateUpStart/propagateUpEnd/pQueueProcess)
+    // instead drive this with a priority queue keyed on each ancestor's pre-update end
+    // value (processed per dimension), so a parent is popped — and thus finalized in one
+    // shot — only after every one of its already-queued children has been finalized
+    // first. That avoids the redundant re-enlargements this simple worklist can perform
+    // when several of a node's children are queued independently; it is a performance
+    // optimization only, not a correctness requirement, and is not implemented here.
+    std::deque<vertex_t> work(g.dag_pred(s).begin(), g.dag_pred(s).end());
+    std::unordered_set<vertex_t> queued(work.begin(), work.end());
+
+    while (!work.empty()) {
+        vertex_t p = work.front();
+        work.pop_front();
+        queued.erase(p);
+        if (!has(p)) continue;   // defensive: unlabeled rep, nothing to enlarge
+
+        bool changed = false;
+        for (vertex_t c : g.dag_succ(p)) {
+            if (!has(c) || subsumes(p, c)) continue;   // already covers c: this edge is fine
+            enlarge_to_cover(p, c);
+            changed = true;
+        }
+        if (!changed) continue;   // p already subsumed every child: stop climbing this branch
+
+        for (vertex_t gp : g.dag_pred(p)) {
+            if (queued.insert(gp).second) work.push_back(gp);
+        }
+    }
 }
 
 namespace {
