@@ -74,14 +74,27 @@ TEST_CASE("dagger: insert_edge with both endpoints already in the same SCC is a 
     CHECK(d.reachable(2,0));
 }
 
-TEST_CASE("dagger: insert_edge is safe to repeat for the same rep pair (multiplicity bump only)") {
+TEST_CASE("dagger: insert_edge is safe to repeat for the same rep pair (true no-op on the "
+          "second call, not a phantom multiplicity bump)") {
+    // Regression (found by test_dagger_stress.cpp's randomised oracle, see
+    // task-8-report.md): insert_edge(u,v) used to bump mult_[key(s,t)] on EVERY call,
+    // even when (u,v) was already present in E (a simple digraph -- VertexSet dedups
+    // the raw edge itself). Since a raw edge can only ever be removed ONCE (a second
+    // remove_edge(u,v) is a no-op via g_.has_edge's own guard), that phantom extra
+    // multiplicity could never be drained back to zero -- a single remove_edge(1,2)
+    // below used to leave the DAG edge alive (mult_ 2 -> 1, not 2 -> 0), a permanent
+    // false-positive reachability leak. insert_edge now mirrors remove_edge's own
+    // has_edge guard and is a true no-op when the raw edge is already present.
     Dagger d(2,1);
     d.build({0,1,2}, {{0,1}});
     d.insert_edge(1,2);
-    d.insert_edge(1,2);     // same (s,t) rep pair again: bumps mult_, must not duplicate the DAG
-                             // edge (VertexSet dedups) or corrupt labels
+    d.insert_edge(1,2);     // same (u,v) pair again: must be a genuine no-op, not a
+                             // second contributing multiplicity
     CHECK(d.reachable(0,2));
     CHECK(d.graph().dag_succ(1).count(2) == 1);
+    d.remove_edge(1,2);     // the ONLY real underlying raw edge -- must fully drop it
+    CHECK_FALSE(d.reachable(0,2));
+    CHECK(d.graph().dag_succ(1).count(2) == 0);
 }
 
 TEST_CASE("dagger: SCC merge rewires E_DAG, redirecting parallel edges to the same external successor") {

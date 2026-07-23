@@ -150,6 +150,20 @@ void Dagger::insert_edge(vertex_t u, vertex_t v) {
     // insert_vertex()); r_.find() below asserts this in debug builds, matching
     // Representative::find's own contract -- this façade does not yet have
     // insert_vertex (a later task), so there is no "auto-create" bootstrap to offer.
+    //
+    // No-op if (u,v) is already in E (mirrors remove_edge's own `if
+    // (!g_.has_edge(u,v)) return;` symmetrically). E is a SIMPLE digraph (VertexSet
+    // dedups), so mult_[key(s,t)] is only ever meant to count DISTINCT raw (u,v) pairs
+    // that resolve to the same rep pair -- re-inserting the SAME already-present pair
+    // is not a new contributing edge. Without this guard, a repeated insert_edge(u,v)
+    // on an unchanged raw edge still bumped mult_ every call; since a raw edge can only
+    // ever be removed ONCE (a second remove_edge(u,v) hits g_.has_edge's own no-op
+    // guard and never decrements), that phantom extra multiplicity could never be
+    // drained back to zero by any sequence of remove_edge calls -- a permanent
+    // reachability leak (found by this task's randomised stress oracle -- see
+    // test_dagger_stress.cpp/task-8-report.md -- via exactly this
+    // insert_edge(u,v);...;insert_edge(u,v);...;remove_edge(u,v) sequence).
+    if (g_.has_edge(u, v)) return;
     g_.add_edge(u, v);
     vertex_t s = r_.find(u), t = r_.find(v);
     if (s == t) return;   // internal edge: nothing to the DAG/labels
@@ -347,8 +361,29 @@ void Dagger::remove_edge(vertex_t u, vertex_t v) {
     // inside the parent's old range where possible.
     lab_.relabel_split(g_, parent_start, new_reps, scc_size_, seed_);
 
-    // Any new rep whose end now overflows the parent's old interval needs its ancestors
-    // re-enlarged to keep Property 1 (subsumption) holding all the way up.
+    // relabel_split's post-order is restricted to the sub-DAG INDUCED BY new_reps (its
+    // own children-lookup filters dag_succ down to clist -- see post_order_assign's
+    // rep_children helper) -- so it never looks at a new rep's DAG children that lie
+    // OUTSIDE the split: pre-existing successors the E_DAG rebuild above reattached to
+    // this rep unchanged, unrelated to what split. Nothing else re-covers those, so a new
+    // rep's freshly relabelled interval can end up too narrow for its own real DAG edges
+    // (found by this task's own randomised stress oracle -- see
+    // test_dagger_stress.cpp/task-8-report.md -- a genuine Property-1 violation, not just
+    // the ancestor-propagation gap the loop below alone was written for). Re-cover the
+    // real (unfiltered) child set directly, mirroring insert_edge's own
+    // enlarge_to_cover pairing.
+    for (vertex_t rep : new_reps) {
+        for (vertex_t c : g_.dag_succ(rep)) {
+            if (!lab_.has(c) || lab_.subsumes(rep, c)) continue;
+            lab_.enlarge_to_cover(rep, c);
+        }
+    }
+
+    // Any new rep whose end now overflows the parent's old interval -- whether from the
+    // self-cover growth just above, or purely from relabel_split's own internal-only
+    // post-order sum (the propagate_up-on-overflow trigger Task 6 flagged as otherwise
+    // unreachable) -- needs its ancestors re-enlarged to keep Property 1 holding all the
+    // way up.
     for (vertex_t rep : new_reps) {
         bool exceeds = false;
         for (int i = 0; i < k_; ++i)

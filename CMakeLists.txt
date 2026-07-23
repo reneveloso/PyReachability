@@ -108,6 +108,7 @@ add_executable(cpp_tests
   src/cpp/tests/test_dyn_stress.cpp
   src/cpp/tests/test_dagger_labels.cpp
   src/cpp/tests/test_dagger.cpp
+  src/cpp/tests/test_dagger_stress.cpp
   src/cpp/dynamic/representative.cpp
   src/cpp/dynamic/graph.cpp
   src/cpp/dynamic/index.cpp
