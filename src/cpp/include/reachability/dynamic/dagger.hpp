@@ -14,8 +14,8 @@ namespace reachability::dynamic {
 
 // DAGGER façade (Yıldırım, Chaoji, Zaki, arXiv:1301.0977): maintains (DynamicGraph,
 // Representative, k-dim relaxed interval labels) plus a DAGGER-local E_DAG
-// edge-multiplicity map, under updates (insert/remove edge/vertex, added in later
-// tasks) and queries.
+// edge-multiplicity map, under updates (insert/remove edge, insert/remove vertex) and
+// queries.
 class Dagger {
 public:
     explicit Dagger(int k = 2, uint32_t seed = 1) : lab_(k), k_(k), seed_(seed) {}
@@ -40,8 +40,8 @@ public:
     std::size_t index_size_bytes() const;
 
     // Update (paper §5.1): add (u,v) to E. u,v must already be known vertices (added
-    // via build(), or a later insert_vertex()) -- Representative::find asserts this in
-    // debug builds. s=find(u), t=find(v); s==t is an internal edge (nothing to the
+    // via build(), or insert_vertex()) -- Representative::find asserts this in debug
+    // builds. s=find(u), t=find(v); s==t is an internal edge (nothing to the
     // DAG/labels). Otherwise, per Remark 1, the insert merges SCCs iff t already
     // reaches s:
     //   - no cycle: (s,t) is added to E_DAG (bumping its multiplicity), and s's label
@@ -53,8 +53,6 @@ public:
     //     now-internal edges/self-loops dropped); `center` inherits t's label (Remark
     //     2: L_t already subsumes every merged member) and that label is propagated to
     //     center's ancestors; the absorbed reps' labels are erased.
-    //
-    // remove_edge, insert_vertex, remove_vertex are added in later tasks.
     void insert_edge(vertex_t u, vertex_t v);
 
     // Update (paper §5.2): remove (u,v) from E. No-op if (u,v) is not in E. s=find(u),
@@ -83,9 +81,28 @@ public:
     //     pruned extractComponents (§5.2.1: early stop on reaching v, bottom-up parent
     //     queue) -- both yield the identical partition; the pruned version is a
     //     performance-only refinement, deferred (see docs/methods.md known limits).
-    //
-    // insert_vertex, remove_vertex are added in a later task.
     void remove_edge(vertex_t u, vertex_t v);
+
+    // Update (paper §5.3): add a brand-new vertex `v` (isolated, no incident edges yet
+    // -- the caller adds those afterwards via insert_edge(), exactly like build()).
+    // Precondition: `v` is not already known (r_.contains(v) == false). Makes `v` its
+    // own singleton set/DAG node/SCC (size 1), and gives it a fresh label: since it has
+    // no children yet, it sits at the bottom-right of every dimension --
+    // [global_end_, global_end_+1) -- past every existing label, so Property 1 cannot
+    // be violated by a stale ancestor failing to subsume it. global_end_ is then bumped
+    // past the coordinate just consumed, so the next childless insert doesn't collide
+    // with this one.
+    void insert_vertex(vertex_t v);
+
+    // Update (paper §5.3): remove vertex `v`. Precondition: `v` is isolated in E (no
+    // incident edges -- mirrors FelinePK::remove_vertex; the Cython/Python layer drives
+    // edge teardown first) and is therefore necessarily its own singleton
+    // representative (an isolated vertex cannot have been merged into a larger SCC).
+    // Drops its label, its DAG node, its union-find entry, its E node, and its
+    // scc_size_ entry -- the reverse of insert_vertex. Querying a removed vertex
+    // afterwards is out of scope here (guarded at the Python layer, same as
+    // FelinePK::remove_vertex).
+    void remove_vertex(vertex_t v);
 
 private:
     static uint64_t key(vertex_t a, vertex_t b) { return (uint64_t(a) << 32) | b; }

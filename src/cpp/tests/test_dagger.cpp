@@ -228,3 +228,75 @@ TEST_CASE("dagger: insert_edge's no-cycle branch propagates the enlarged label u
     CHECK(d.labels().subsumes(1,2));      // level-1 ancestor re-enlarged
     CHECK(d.reachable(0,3));              // level-2 ancestor (0) re-enlarged too
 }
+
+TEST_CASE("dagger: insert_vertex then connect it") {
+    Dagger d(2,1);
+    d.build({0,1}, {{0,1}});
+    d.insert_vertex(2);
+    CHECK_FALSE(d.reachable(1,2));
+    d.insert_edge(1,2);
+    CHECK(d.reachable(0,2));
+}
+
+TEST_CASE("dagger: insert_vertex gives a childless vertex a real label, not a zeroed/absent one") {
+    // A vertex inserted with no out-edges must still get SOME label (paper §5.3:
+    // bottom-right of every dim) -- not skip labeling entirely. This is the case the
+    // brief's mutation test targets: without add_singleton, `d.labels().has(2)` would
+    // be false and reachable() would silently fall back to a conclusive "no" via
+    // subsumes()'s has()-guard instead of ever running the DFS.
+    Dagger d(2,1);
+    d.build({0,1}, {{0,1}});
+    d.insert_vertex(2);
+    REQUIRE(d.labels().has(2));
+    d.insert_edge(1,2);
+    // 2 is now a DAG-child of 1; subsumes(1,2) must hold or the pruned DFS in
+    // reachable() cuts the branch before ever reaching 2.
+    CHECK(d.labels().subsumes(1,2));
+    CHECK(d.reachable(0,2));
+}
+
+TEST_CASE("dagger: insert_vertex places successive isolated vertices at increasing coordinates") {
+    // Two childless vertices inserted back-to-back must not collide on the same
+    // [global_end, global_end+1) slot -- global_end_ has to advance between them, or
+    // the second insert's label would nest/equal the first's and corrupt subsumes()
+    // for anything built on top of them later.
+    Dagger d(2,1);
+    d.build({0}, {});
+    d.insert_vertex(1);
+    d.insert_vertex(2);
+    REQUIRE(d.labels().has(1));
+    REQUIRE(d.labels().has(2));
+    CHECK(d.labels().b(2,0) > d.labels().b(1,0));
+    CHECK(d.labels().e(2,0) > d.labels().e(1,0));
+}
+
+TEST_CASE("dagger: remove isolated vertex") {
+    Dagger d(2,1);
+    d.build({0,1,2}, {{0,1}});   // 2 is isolated
+    d.remove_vertex(2);
+    CHECK(d.reachable(0,1));      // rest intact
+}
+
+TEST_CASE("dagger: remove_vertex shrinks the index structures and leaves the rest of the graph queryable") {
+    Dagger d(2,1);
+    d.build({0,1,2,3}, {{0,1},{1,2}});   // 3 is isolated
+    REQUIRE(d.labels().has(3));
+    d.remove_vertex(3);
+    CHECK_FALSE(d.labels().has(3));       // label dropped
+    CHECK_FALSE(d.graph().has_vertex(3)); // gone from E
+    // Untouched neighbors still resolve correctly.
+    CHECK(d.reachable(0,2));
+    CHECK(d.reachable(0,1));
+    CHECK_FALSE(d.reachable(2,0));
+}
+
+TEST_CASE("dagger: insert_vertex then remove_vertex without ever connecting it is a clean round-trip") {
+    Dagger d(2,1);
+    d.build({0,1}, {{0,1}});
+    d.insert_vertex(2);
+    REQUIRE(d.labels().has(2));
+    d.remove_vertex(2);
+    CHECK_FALSE(d.labels().has(2));
+    CHECK_FALSE(d.graph().has_vertex(2));
+    CHECK(d.reachable(0,1));   // untouched
+}

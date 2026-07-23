@@ -358,6 +358,42 @@ void Dagger::remove_edge(vertex_t u, vertex_t v) {
     }
 }
 
+void Dagger::insert_vertex(vertex_t v) {
+    // Precondition: v is not already known -- r_.make_set below would otherwise
+    // silently re-root an existing vertex's union-find entry (make_set unconditionally
+    // sets parent_[v]=v), corrupting whatever SCC it used to belong to.
+    r_.make_set(v);
+    g_.add_vertex(v);
+    g_.dag_add_vertex(v);
+    scc_size_[v] = 1;
+
+    // Childless new vertex: paper §5.3 places it at the bottom-right of every
+    // dimension, past every existing label, so no ancestor needs re-enlarging (nothing
+    // points to `v` yet -- edges are added afterwards via insert_edge, which handles
+    // its own enlarge_to_cover/propagate_up when that happens).
+    lab_.add_singleton(v, /*out_reps=*/{}, scc_size_, global_end_);
+    global_end_ += 1;   // the coordinate just consumed (global_end_+1, per add_singleton's
+                         // own formula) becomes the new floor for the next childless insert.
+}
+
+void Dagger::remove_vertex(vertex_t v) {
+    // Precondition: v is isolated in E (mirrors FelinePK::remove_vertex; the
+    // Cython/Python layer drives edge teardown first). An isolated vertex cannot have
+    // been merged into a larger SCC (a merge only ever happens via insert_edge closing
+    // a cycle, which requires incident edges), so v is necessarily its own singleton
+    // representative here -- Representative::erase's "singleton set only" precondition
+    // holds. Order mirrors FelinePK::remove_vertex (index/label state torn down before
+    // the underlying union-find/graph nodes it was keyed on).
+    lab_.erase(v);
+    g_.dag_remove_vertex(v);
+    r_.erase(v);
+    g_.remove_vertex(v);
+    scc_size_.erase(v);
+    // A genuinely isolated singleton rep has no E_DAG edges (dag_succ/dag_pred were
+    // already empty before dag_remove_vertex above), so it can never have contributed a
+    // mult_ entry -- nothing to clean up there.
+}
+
 std::size_t Dagger::index_size_bytes() const {
     // Estimate only (mirrors FelinePK::index_size_bytes's caveats: no accounting for
     // unordered_map's internal per-node overhead). Covers the label store, the
