@@ -93,8 +93,7 @@ public:
     // failing to subsume it. lab_.max_end() is the label store's own high-water mark,
     // updated at every end-write site (including insert_edge's
     // enlarge_to_cover/propagate_up growth), so this floor can never go stale the way a
-    // façade-side mirror could -- see .superpowers/sdd/task-7-report.md's "Fix:
-    // global_end_ maintenance" section for the bug this replaced.
+    // façade-side high-water mark could if a growth site forgot to bump it.
     void insert_vertex(vertex_t v);
 
     // Update (paper §5.3): remove vertex `v`. Precondition: `v` is isolated in E (no
