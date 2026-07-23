@@ -32,9 +32,37 @@ public:
     // DAG edge's label subsumption) holds again all the way to the sub-DAG roots.
     void propagate_up(const DynamicGraph& g, vertex_t s);
 
+    // Re-run the post-order traversal over ONLY the reps in `clist` (a sub-DAG split
+    // off from a parent SCC, with a single root and single leaf), seeding each
+    // dimension's counter from the parent's own start `parent_start[i]` instead of 0
+    // (paper §5.2.2) so the split components keep coordinates inside the parent's old
+    // range where possible. Any end value that overflows the parent's old interval is
+    // left for the caller to fix via propagate_up -- this function does not call it.
+    void relabel_split(const DynamicGraph& g, const std::vector<int64_t>& parent_start,
+                       const std::vector<vertex_t>& clist,
+                       const std::unordered_map<vertex_t, uint32_t>& scc_size, uint32_t seed);
+
+    // A new size-1 SCC `r`: for each dim i, b(r,i) = min over out_reps c of b(c,i),
+    // e(r,i) = max over out_reps c of e(c,i)+1; if `out_reps` is empty, r sits at
+    // [global_end, global_end+1] in every dimension (paper §5.3).
+    void add_singleton(vertex_t r, const std::vector<vertex_t>& out_reps,
+                       const std::unordered_map<vertex_t, uint32_t>& scc_size,
+                       int64_t global_end);
+
+    // Drop `r`'s label (paper §5.3, vertex/SCC removal).
+    void erase(vertex_t r);
+
     std::size_t size_bytes() const;
 
 private:
+    // Shared post-order pass used by both assign_initial and relabel_split: for each
+    // of the k dimensions, DFS the sub-DAG induced by `reps` (dag_succ edges filtered
+    // to `reps`), starting that dimension's counter at `start_ctr[i]`. Every rep in
+    // `reps` must already have an entry in lab_ before this runs.
+    void post_order_assign(const DynamicGraph& g, const std::vector<vertex_t>& reps,
+                           const std::unordered_map<vertex_t, uint32_t>& scc_size,
+                           uint32_t seed, const std::vector<int64_t>& start_ctr);
+
     int k_;
     std::unordered_map<vertex_t, std::vector<int64_t>> lab_;
 };

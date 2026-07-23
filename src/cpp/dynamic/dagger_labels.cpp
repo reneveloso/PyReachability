@@ -87,7 +87,53 @@ void DaggerLabels::assign_initial(const DynamicGraph& g, const std::vector<verte
                                   uint32_t seed) {
     lab_.clear();
     for (vertex_t r : reps) lab_.emplace(r, std::vector<int64_t>(2 * static_cast<std::size_t>(k_), 0));
+    post_order_assign(g, reps, scc_size, seed, std::vector<int64_t>(static_cast<std::size_t>(k_), 0));
+}
 
+void DaggerLabels::relabel_split(const DynamicGraph& g, const std::vector<int64_t>& parent_start,
+                                 const std::vector<vertex_t>& clist,
+                                 const std::unordered_map<vertex_t, uint32_t>& scc_size,
+                                 uint32_t seed) {
+    // Reset (or create) an entry for every rep being relabelled; anything outside
+    // `clist` is left completely untouched.
+    for (vertex_t r : clist) lab_[r] = std::vector<int64_t>(2 * static_cast<std::size_t>(k_), 0);
+    post_order_assign(g, clist, scc_size, seed, parent_start);
+}
+
+void DaggerLabels::add_singleton(vertex_t r, const std::vector<vertex_t>& out_reps,
+                                 const std::unordered_map<vertex_t, uint32_t>& /*scc_size*/,
+                                 int64_t global_end) {
+    // scc_size is accepted for interface symmetry with the other label-mutating
+    // operations (and possible future use by the caller's own bookkeeping); a size-1
+    // SCC's label formula (paper §5.3) does not itself depend on the size.
+    std::vector<int64_t> row(2 * static_cast<std::size_t>(k_), 0);
+    if (out_reps.empty()) {
+        for (int i = 0; i < k_; ++i) {
+            row[i] = global_end;
+            row[k_ + i] = global_end + 1;
+        }
+    } else {
+        for (int i = 0; i < k_; ++i) {
+            int64_t mn = std::numeric_limits<int64_t>::max();
+            int64_t mx = std::numeric_limits<int64_t>::min();
+            for (vertex_t c : out_reps) {
+                mn = std::min(mn, lab_.at(c)[i]);
+                mx = std::max(mx, lab_.at(c)[k_ + i] + 1);
+            }
+            row[i] = mn;
+            row[k_ + i] = mx;
+        }
+    }
+    lab_[r] = std::move(row);
+}
+
+void DaggerLabels::erase(vertex_t r) {
+    lab_.erase(r);
+}
+
+void DaggerLabels::post_order_assign(const DynamicGraph& g, const std::vector<vertex_t>& reps,
+                                     const std::unordered_map<vertex_t, uint32_t>& scc_size,
+                                     uint32_t seed, const std::vector<int64_t>& start_ctr) {
     const std::unordered_set<vertex_t> rep_set(reps.begin(), reps.end());
 
     // dag_succ(r) filtered down to neighbours that are themselves reps in `reps` — the
@@ -117,7 +163,7 @@ void DaggerLabels::assign_initial(const DynamicGraph& g, const std::vector<verte
 
         std::unordered_set<vertex_t> visited;   // post-visited (label finalized) this pass
         std::vector<Frame> stack;
-        int64_t ctr = 0;
+        int64_t ctr = start_ctr[i];   // 0 for assign_initial, parent's start for relabel_split
 
         for (vertex_t root : pass_roots) {
             if (visited.count(root)) continue;

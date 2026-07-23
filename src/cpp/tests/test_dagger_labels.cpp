@@ -3,6 +3,8 @@
 #include "reachability/dynamic/dagger_labels.hpp"
 #include "reachability/dynamic/graph.hpp"
 
+#include <algorithm>
+
 using namespace reachability::dynamic;
 
 // A fixed DAG of singletons: 0 -> 1 -> 2, and 0 -> 2, plus a sibling branch 1 -> 3.
@@ -102,4 +104,87 @@ TEST_CASE("dagger_labels: propagate_up climbs to the grandparent, not just the d
     CHECK(lab.subsumes(0,1));   // grandparent: repaired only if propagation keeps climbing
     CHECK(lab.subsumes(0,2));   // transitively, by Property 1
     CHECK(lab.subsumes(0,3));   // and 0 now reaches all the way to what 2 absorbed
+}
+
+TEST_CASE("dagger_labels: relabel_split reseeds the counter from parent_start, not 0") {
+    // Simulates the aftermath of a split: 10 -> 11 -> 12 used to be one folded SCC.
+    // 12 stays behind (e.g. as the residual/parent position); {10,11} is the clist of
+    // components split off, and `parent_start` is the recorded start-vector of the old
+    // parent SCC (the caller's job, not relabel_split's -- it's just handed the vector).
+    DynamicGraph g;
+    for (vertex_t v : {10u, 11u, 12u}) g.dag_add_vertex(v);
+    g.dag_add_edge(10, 11);
+    g.dag_add_edge(11, 12);
+
+    std::unordered_map<vertex_t, uint32_t> size = {{10,1}, {11,1}, {12,1}};
+    // Nonzero in every dimension so a mutant that seeds from 0 cannot slip through by
+    // coincidence in one dimension but not the other.
+    std::vector<int64_t> parent_start = {50, 70};
+
+    DaggerLabels lab(2);
+    lab.relabel_split(g, parent_start, {10, 11}, size, /*seed=*/1);
+
+    REQUIRE(lab.has(10));
+    REQUIRE(lab.has(11));
+    CHECK_FALSE(lab.has(12));   // 12 is not in clist: relabel_split must not touch it
+
+    // Property 1 within the relabelled sub-DAG: 10 -> 11, so L_10 must subsume L_11.
+    CHECK(lab.subsumes(10, 11));
+    CHECK_FALSE(lab.subsumes(11, 10));
+
+    // Every relabelled rep's start must be at least the parent's old start, in every
+    // dimension (paper §5.2.2: a split component inherits the parent's coordinate
+    // range instead of restarting the counter from 0).
+    for (int i = 0; i < 2; ++i) {
+        CHECK(lab.b(10, i) >= parent_start[i]);
+        CHECK(lab.b(11, i) >= parent_start[i]);
+    }
+}
+
+TEST_CASE("dagger_labels: add_singleton derives from out-neighbours' labels") {
+    DynamicGraph g;
+    for (vertex_t v : {100u, 101u}) g.dag_add_vertex(v);
+    // 100 and 101 are unconnected (two separate one-node roots) so assign_initial gives
+    // them distinct b/e per dimension -- needed to catch a min/max direction bug below.
+    std::unordered_map<vertex_t, uint32_t> size = {{100,1}, {101,1}};
+    DaggerLabels lab(2);
+    lab.assign_initial(g, {100, 101}, size, /*seed=*/1);
+    REQUIRE(lab.b(100, 0) != lab.b(101, 0));   // precondition: values really are distinct
+
+    // New singleton 200 points at both 100 and 101 (out_reps = {100, 101}).
+    std::unordered_map<vertex_t, uint32_t> size2 = {{100,1}, {101,1}, {200,1}};
+    lab.add_singleton(200, {100, 101}, size2, /*global_end=*/999);
+
+    for (int i = 0; i < 2; ++i) {
+        int64_t exp_b = std::min(lab.b(100, i), lab.b(101, i));
+        int64_t exp_e = std::max(lab.e(100, i), lab.e(101, i)) + 1;
+        CHECK(lab.b(200, i) == exp_b);
+        CHECK(lab.e(200, i) == exp_e);
+    }
+    // 200 -> {100,101}, so 200 must subsume each (Property 1); neither reaches 200 back.
+    CHECK(lab.subsumes(200, 100));
+    CHECK(lab.subsumes(200, 101));
+    CHECK_FALSE(lab.subsumes(100, 200));
+    CHECK_FALSE(lab.subsumes(101, 200));
+}
+
+TEST_CASE("dagger_labels: add_singleton with no out-neighbours sits at [global_end, global_end+1]") {
+    DaggerLabels lab(2);
+    std::unordered_map<vertex_t, uint32_t> size = {{300,1}};
+    lab.add_singleton(300, /*out_reps=*/{}, size, /*global_end=*/999);
+    for (int i = 0; i < 2; ++i) {
+        CHECK(lab.b(300, i) == 999);
+        CHECK(lab.e(300, i) == 1000);
+    }
+}
+
+TEST_CASE("dagger_labels: erase drops a rep's label") {
+    DynamicGraph g;
+    g.dag_add_vertex(7);
+    std::unordered_map<vertex_t, uint32_t> size = {{7,1}};
+    DaggerLabels lab(1);
+    lab.assign_initial(g, {7}, size, 1);
+    REQUIRE(lab.has(7));
+    lab.erase(7);
+    CHECK_FALSE(lab.has(7));
 }
