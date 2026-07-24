@@ -123,6 +123,44 @@ TEST_CASE("dagger: merge assigns center the label of t (Remark 2), which subsume
     CHECK(d.reachable(0, 3));   // only passes if center's label came from t (wide), not s (narrow)
 }
 
+TEST_CASE("dagger: build() does not inflate multiplicity from a duplicate raw edge in the "
+          "input list") {
+    // Regression (Important finding, review-c161de4..509ae80.diff): build()'s step-4
+    // multiplicity count used to iterate the RAW `edges` vector as given, incrementing
+    // mult_[key(s,t)] once per LISTED occurrence -- not once per DISTINCT (u,v) pair
+    // actually present in the deduped simple digraph E (DynamicGraph::add_edge dedups
+    // via VertexSet::insert; g_.has_edge confirms the dedup). A duplicated raw edge
+    // (0,1) listed twice therefore inflated mult_[key(0,1)] to 2, even though E holds
+    // exactly one (0,1) edge -- so a SINGLE remove_edge(0,1) only ever drained it to 1,
+    // leaving a phantom DAG edge (0,1) and the reachability it grants (0,2) alive
+    // forever, with no sequence of removals able to drain it further (a second
+    // remove_edge(0,1) is itself a no-op via g_.has_edge's own guard). Fixed by
+    // computing E_DAG multiplicities from the deduped E (g_.out_all()) instead of the
+    // raw edges vector.
+    Dagger d(2, 1);
+    d.build({0, 1, 2}, {{0, 1}, {0, 1}, {1, 2}});   // (0,1) listed twice, but E is simple
+    CHECK(d.graph().dag_succ(0).count(1) == 1);     // sanity: still one DAG edge, not two
+    REQUIRE(d.reachable(0, 2));                     // via 0->1->2
+    d.remove_edge(0, 1);                            // the ONLY real underlying raw edge
+    CHECK_FALSE(d.reachable(0, 1));                 // must be fully gone after one removal
+    CHECK_FALSE(d.reachable(0, 2));                 // and so must the reachability it granted
+}
+
+TEST_CASE("dagger: build() still sums multiplicity across genuinely DISTINCT parallel "
+          "raw edges into the same SCC") {
+    // Companion to the duplicate-edge regression above: two DISTINCT raw edges 0->1 and
+    // 0->2, both landing on the same (0, rep{1,2}) DAG edge because {1,2} folds into one
+    // SCC, legitimately sum to multiplicity 2 -- this must keep working after the fix
+    // moves multiplicity counting off the raw edges vector and onto the deduped E.
+    Dagger d(2, 1);
+    d.build({0, 1, 2}, {{0, 1}, {0, 2}, {1, 2}, {2, 1}});   // {1,2} is one SCC
+    CHECK(d.reachable(0, 1));
+    d.remove_edge(0, 1);        // drains one of the two contributing raw edges
+    CHECK(d.reachable(0, 1));   // still reachable via 0->2, same SCC as 1
+    d.remove_edge(0, 2);        // drains the last one
+    CHECK_FALSE(d.reachable(0, 1));
+}
+
 TEST_CASE("dagger: remove inter-SCC edge drops reachability") {
     Dagger d(2,1);
     d.build({0,1,2}, {{0,1},{1,2}});

@@ -101,13 +101,25 @@ void Dagger::build(const std::vector<vertex_t>& vertices,
         scc_size_[rep] = static_cast<uint32_t>(part.size());
     }
 
-    // (4) build E_DAG + the DAGGER-local multiplicity map from every E edge that now
-    // crosses reps (an E edge internal to a folded SCC contributes nothing here).
-    for (const auto& [u, v] : edges) {
-        vertex_t s = r_.find(u), t = r_.find(v);
-        if (s == t) continue;
-        g_.dag_add_edge(s, t);      // idempotent: dag_add_edge inserts into a VertexSet
-        mult_[key(s, t)]++;
+    // (4) build E_DAG + the DAGGER-local multiplicity map from every DISTINCT E edge
+    // that now crosses reps (an E edge internal to a folded SCC contributes nothing
+    // here). Scanned from the DEDUPED digraph E (g_.out_all()), NOT the raw `edges`
+    // input vector: E is a simple digraph (add_edge dedups via VertexSet::insert), so a
+    // duplicate raw (u,v) pair is ONE edge in E and must count once toward mult_ --
+    // iterating the raw vector directly (as this used to) inflated mult_[key(s,t)] by
+    // one per LISTED occurrence, permanently overcounting whenever the caller's input
+    // contained a duplicate (a real risk once the Cython layer feeds this from a CSR
+    // Graph's possibly-duplicated edge arrays). remove_edge's own decrement then could
+    // never fully drain that phantom count back to zero, since a raw edge can only ever
+    // be removed once. Two DISTINCT raw edges that both map to the same (s,t) still
+    // legitimately sum to 2 here, via two separate out_all() entries.
+    for (const auto& [u, succ] : g_.out_all()) {
+        for (vertex_t v : succ) {
+            vertex_t s = r_.find(u), t = r_.find(v);
+            if (s == t) continue;
+            g_.dag_add_edge(s, t);      // idempotent: dag_add_edge inserts into a VertexSet
+            mult_[key(s, t)]++;
+        }
     }
 
     // (5) k relaxed interval labels over the condensation (paper §4.2). This also
