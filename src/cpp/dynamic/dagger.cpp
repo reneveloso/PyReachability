@@ -134,6 +134,16 @@ void Dagger::build(const std::vector<vertex_t>& vertices,
 }
 
 bool Dagger::reachable(vertex_t u, vertex_t v) {
+    // Existence guard (mirrors FelinePK::reachable): Representative::find's own
+    // contract only ever guards with `assert(contains(v))`, which is compiled OUT
+    // in a Release (NDEBUG) build. Without this check, find() on a never-inserted
+    // id falls into `parent_[root]`'s operator[], which SILENTLY default-inserts
+    // (id, 0) -- aliasing the unknown id onto whatever SCC vertex-id 0 belongs to
+    // (an implementation accident, not a real answer) and permanently polluting
+    // parent_ with that bogus entry. Returning false here, before any find() call,
+    // keeps an unknown id's query answer consistent with FelinePK's and leaves
+    // parent_ untouched.
+    if (!r_.contains(u) || !r_.contains(v)) return false;
     vertex_t s = r_.find(u), t = r_.find(v);
     if (s == t) return true;                 // same SCC (or literally the same rep)
     if (!lab_.subsumes(s, t)) return false;   // Property 1: conclusive negative

@@ -280,6 +280,39 @@ TEST_CASE("dagger: insert_edge's no-cycle branch propagates the enlarged label u
     CHECK(d.reachable(0,3));              // level-2 ancestor (0) re-enlarged too
 }
 
+TEST_CASE("dagger: reachable on a never-inserted id returns false (existence guard)") {
+    Dagger d(2, 1);
+    d.build({0,1,2,3}, {{0,1},{1,2},{0,3}});
+    CHECK_FALSE(d.reachable(0, 999));
+    CHECK_FALSE(d.reachable(999, 0));
+}
+
+TEST_CASE("dagger: reachable's existence guard prevents an unknown id from aliasing onto "
+          "vertex 0's SCC") {
+    // Regression for an Important review finding: Representative::find(v) on an
+    // unknown v is guarded only by `assert(contains(v))` -- compiled OUT in a Release
+    // (NDEBUG) build. Without reachable()'s own existence guard (mirroring
+    // FelinePK::reachable's `if (!r_.contains(u) || !r_.contains(v)) return false;`),
+    // find(999) falls into `parent_[root]`'s operator[], which SILENTLY
+    // default-inserts (999, 0) -- aliasing the never-inserted id 999 onto whatever SCC
+    // vertex-id 0 belongs to, AND permanently polluting parent_ with that bogus entry.
+    //
+    // Here 1->0 is a real DAG edge (1 is not itself vertex 0), so reachable(1,0) is
+    // genuinely true. Without the guard, reachable(1, 999) would have find(999) alias
+    // to rep(0)=0, and the pruned DFS would hit `c == t` on that same real 1->0 edge --
+    // wrongly returning True for a vertex (999) that was never inserted at all.
+    Dagger d(2, 1);
+    d.build({0, 1}, {{1, 0}});
+    REQUIRE(d.reachable(1, 0));          // sanity: the real edge the aliasing would hijack
+
+    CHECK_FALSE(d.reachable(1, 999));    // guarded: 999 does not exist -> False
+    // Idempotence: a second call must behave identically -- guards against the guard
+    // itself being bypassed by a stale parent_[999] entry left over from a first,
+    // unguarded call (the "permanently polluted" half of the bug).
+    CHECK_FALSE(d.reachable(1, 999));
+    CHECK_FALSE(d.reachable(999, 1));
+}
+
 TEST_CASE("dagger: insert_vertex then connect it") {
     Dagger d(2,1);
     d.build({0,1}, {{0,1}});

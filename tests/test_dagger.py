@@ -54,6 +54,24 @@ def test_negative_vertex_id_is_rejected():
         idx.query_batch(np.array([[0, -1]], dtype=np.int32))
 
 
+def test_query_on_never_inserted_id_returns_false():
+    """Regression: Dagger::reachable had no existence guard (unlike
+    FelinePK::reachable), so a query against an id the index never saw fell into
+    Representative::find's assert-only guard -- compiled out in a Release build --
+    and silently aliased the unknown id onto whatever SCC vertex 0 belongs to via
+    std::unordered_map::operator[]'s default-insert. Matches FelinePK's own contract
+    (test_feline_pk.py's
+    test_query_batch_has_no_upper_bound_and_tolerates_bootstrapped_vertices): an
+    unknown id must resolve to False, not raise and not alias onto an unrelated
+    vertex's answer."""
+    g = Graph.from_edges(np.array([1], np.int32), np.array([0], np.int32), num_nodes=2)
+    idx = Dagger()
+    idx.build(g)
+    assert idx.query(1, 0) is True     # sanity: the real edge the aliasing would hijack
+    assert idx.query(1, 999) is False  # 999 was never created anywhere
+    assert idx.query(1, 999) is False  # idempotent: no state pollution from the first call
+
+
 def test_query_batch_matches_query_loop():
     g = Graph.from_edges(np.array([0, 1, 3], np.int32), np.array([1, 2, 4], np.int32), num_nodes=5)
     idx = Dagger()
