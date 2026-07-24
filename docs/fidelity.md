@@ -13,9 +13,11 @@ ever returns a wrong reachability answer.
 Where an implementation departs from the paper, the departure is one of four kinds:
 
 - **Faithful** — the construction and the produced index match the paper (up to tie-breaking).
-- **(B) Speed-only** — the produced index / query answers are equivalent to the paper, but a
-  construction or query *subroutine* is the simpler textbook version rather than the paper's
-  engineered one (slower, but same result). Often the paper itself offers the simpler option.
+- **(B) Simplification** — the produced index / query answers are equivalent to the paper
+  (queries still exact), but a construction or query *subroutine* is the simpler textbook
+  version rather than the paper's engineered one — typically slower (a simpler algorithm in
+  place of an engineered one) or larger (an optional space optimization not applied), but never
+  wrong. Often the paper itself offers the simpler option.
 - **(A) Index differs** — the produced index differs in *size/structure* from the paper's
   (queries still exact), because a construction *choice* (which spanning tree, which dummy
   scheme, which parameter) was simplified.
@@ -30,12 +32,14 @@ FELINE, PLL, BFL, Chain Cover, TOL, DL) are faithful.
 
 **Among the survey's Table 1 techniques, there are no remaining (A) deviations:** every one of
 them now produces the paper's index structure. Their only remaining deviations are **(B)
-speed-only** — a construction or query *subroutine* is the simpler textbook version (same index,
-same answers) — confined to query-time data structures (e.g. a linear residual/segment scan
-instead of an O(log²k) structure) and one slower-but-equivalent build. The table rows marked
-*faithful* were aligned to the publications in the course of this work.
+simplification, speed-only** — a construction or query *subroutine* is the simpler textbook
+version (same index, same answers) — confined to query-time data structures (e.g. a linear
+residual/segment scan instead of an O(log²k) structure) and one slower-but-equivalent build. The
+table rows marked *faithful* were aligned to the publications in the course of this work.
 
-The one **(C)** entry is Feline-PK, which is not a Table 1 technique — see its section below.
+Two entries sit outside the summary table because they are not Table 1 techniques —
+each has its own section below: **Feline-PK**, the one **(C) correction**, and
+**DAGGER**, a **(B) simplification**.
 
 ## Summary
 
@@ -205,3 +209,35 @@ oracle in this codebase checks after each individual update rather than once at 
 end of a sequence.
 
 Full analysis: `paper_felinepk/feline-pk-alg10.pdf` (private).
+
+### DAGGER — single-node SCC labels are not omitted
+
+**Status: (B) simplification, deliberate — not a correction.** Unlike Feline-PK,
+DAGGER's paper is sound as written; nothing here is a bug fix.
+
+**The departure.** DAGGER's paper (§3.1) describes an optional space optimization:
+single-node SCCs are not given their own entry in the dynamic DAG's node set `V^d`
+(they inherit their reachability behaviour from their single member instead of
+carrying a stored label). We do not apply it — every current representative,
+including a size-1 SCC, gets a full `k`-dimensional relaxed interval label, the same
+way every other representative does. Correctness is unaffected: `subsumes` and the
+pruned DFS in `reachable()` behave identically whether or not the omission is
+applied, since a labelled singleton subsumes and is subsumed exactly as a real
+multi-member representative would be. The only cost is space, and only up to the
+paper's own stated bound for the optimization it is skipping: at most 2× the label
+storage, in the case where every SCC happens to be a singleton. We accept that
+worst-case 2× in exchange for one uniform code path through build/insert/split/merge,
+with no special case for "does this representative have a label" threaded through
+every one of them.
+
+**Also deferred, but not a fidelity departure (same partition, only its cost):**
+`remove_edge`'s intra-SCC branch decides whether a removed edge split a component by
+running plain `tarjan_within` over the *whole* old component, rather than the paper's
+pruned `extractComponents` (§5.2.1: an early stop the moment the removal's target
+vertex is reached, driven by a bottom-up parent queue instead of a full traversal).
+Both produce the identical partition into new representatives — the pruned version
+only visits fewer vertices to get there. This changes nothing about which labels or
+DAG edges result, so it is not entered in the summary table above; it is a documented
+known limit (see [`methods.md`](methods.md#beyond-the-survey-dynamic-methods-from-other-sources)
+and [`architecture.md`](architecture.md#dynamic-methods-what-differs)), analogous to
+Feline-PK's own documented `remove_edge` O(|V|) enumeration cost.

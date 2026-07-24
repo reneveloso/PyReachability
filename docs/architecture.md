@@ -17,13 +17,14 @@ PyReachability is three thin layers over one C++ core:
 │  • static/          — the 24 static wrappers,  │
 │                       grouped by index class   │
 │  • dynamic/         — DynamicReachabilityIndex │
-│                       (ABC) + the 1 dynamic    │
-│                       method wrapper (Feline-PK)│
+│                       (ABC) + the 2 dynamic    │
+│                       method wrappers          │
+│                       (Feline-PK, DAGGER)      │
 ├─────────────────────────────────────────────┤
 │  Cython  (_core.pyx / _core.pxd, C++ mode)     │
 │  • Graph cdef class wrapping CSRGraph*          │
 │  • per-method cdef cores (e.g. _BFSDFSCore,     │
-│                       _FelinePKCore)            │
+│                       _FelinePKCore, _DaggerCore)│
 ├─────────────────────────────────────────────┤
 │  C++17 core  (src/cpp/)                         │
 │  • CSRGraph          — internal representation  │
@@ -226,6 +227,24 @@ update. A dynamic method instead maintains its own condensation incrementally
 (typically a union-find over SCC representatives plus an explicitly maintained
 condensation DAG), folding a component when an inserted edge closes a cycle and
 splitting one when a removed edge breaks it.
+
+**DAGGER reuses Feline-PK's frozen substrate, but not its labels.** DAGGER
+([`dagger.hpp`/`dagger.cpp`](../src/cpp/dynamic/dagger.cpp)) builds on the same
+`DynamicGraph`, `Representative`, and `scc.hpp` (`tarjan_within`) that Feline-PK
+does — that substrate stays frozen, untouched by this addition — but adds two units
+of its own: [`dagger_labels.hpp`/`dagger_labels.cpp`](../src/cpp/dynamic/dagger_labels.cpp)
+(the `k`-dimensional *relaxed* interval labels — GRAIL's tree labels loosened so a
+component born from a split can keep sharing its former parent's coordinates
+instead of forcing a relabel) and `dagger.{hpp,cpp}` itself (the façade, plus a
+DAGGER-local `unordered_map` tracking each `E_DAG` edge's multiplicity — kept local
+to DAGGER rather than added to the shared `DynamicGraph`, so Feline-PK's own code
+is untouched). One further difference in shape: Feline-PK's `build` seeds the index
+vertex-by-vertex and edge-by-edge through the same incremental machinery used
+post-build, but DAGGER's `build` runs its own one-shot initial Tarjan condensation
+over the whole input, then a batch label assignment (`DaggerLabels::assign_initial`)
+— closer to a static method's `build` in shape, even though the state it produces
+then evolves under the same `insert_edge`/`remove_edge`/`insert_vertex`/`remove_vertex`
+operations as everything else in this section.
 
 **Design note: enumeration cost in Feline-PK's `remove_edge`.** Two operations in
 `feline_pk.cpp` scan the whole maintained digraph instead of touching only the
