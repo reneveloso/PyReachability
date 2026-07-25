@@ -68,15 +68,29 @@ private:
     DynIndex idx_;
     PositiveCut pc_;
 
-    // How many DISTINCT E edges (u,v) currently satisfy r(u)==a and r(v)==b, for each
-    // E_DAG edge (a,b). An E_DAG edge exists exactly while its count is positive, so
-    // remove_edge decides whether to drop it in O(1) instead of scanning the digraph for
-    // a surviving link (the "enumeration cost" design note in docs/architecture.md).
-    // E is a SIMPLE digraph, so "distinct E edge" is what is counted: re-inserting an
-    // edge that is already present must not bump the count, or the E_DAG edge could never
-    // be drained. Component merges sum the counts of the edges they collapse; splits
-    // recompute them for the new representatives.
+    // How many DISTINCT E edges (u,v) satisfy r(u)==a and r(v)==b, for each E_DAG edge
+    // (a,b) — so remove_edge can decide in O(1) whether the edge it just removed was the
+    // last one holding a DAG edge up, instead of scanning the digraph for a survivor (the
+    // "enumeration cost" design note in docs/architecture.md).
+    //
+    // ONLY THE EXCEPTIONS ARE STORED: an E_DAG edge with no entry here has a count of
+    // exactly one. That is the overwhelmingly common case — a count above one needs two
+    // distinct E edges running between the same pair of components, which cannot happen at
+    // all until a fold builds a component with more than one member. Storing the implied
+    // ones cost 16.5M entries on a condensed citation graph where every single count was 1,
+    // and it showed: ~395 MB of index and 17% on the build. Read counts through
+    // mult_of(), and change them only through bump_mult()/drop_mult(), which keep the
+    // "absent means one" convention in one place.
+    //
+    // E is a SIMPLE digraph, so "distinct E edge" is what is counted: re-inserting an edge
+    // that is already present must not bump the count, or the E_DAG edge could never be
+    // drained. Folds sum the counts of the edges they collapse; splits recompute them for
+    // the new representatives.
     std::unordered_map<uint64_t, int> mult_;
+
+    int mult_of(uint64_t k) const;            // count of an EXISTING E_DAG edge
+    void bump_mult(vertex_t a, vertex_t b);   // one more E edge backs (a,b)
+    bool drop_mult(vertex_t a, vertex_t b);   // one fewer; false once nothing backs it
 };
 
 } // namespace reachability::dynamic

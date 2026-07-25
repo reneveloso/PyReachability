@@ -160,12 +160,37 @@ static void reorder_for_edge(DynamicGraph& g, DynIndex& idx, vertex_t a, vertex_
     if (y_bad) reorder_axis(g, idx, Coord::Y, a, b);
 }
 
-static void reorder_acyclic(DynamicGraph& g, DynIndex& idx, vertex_t a, vertex_t b) {
-    // A reorder is only needed on an axis where the new edge violates the current
-    // order, i.e., x(a) > x(b) or y(a) > y(b). If both already hold (a before b on
-    // both axes), reorder_for_edge is a no-op. Add the DAG edge, then reorder.
-    g.dag_add_edge(a, b);
+// Multiplicity accessors. All three encode the same convention in one place: an E_DAG
+// edge that is absent from mult_ is backed by exactly one E edge. Nothing else may read
+// or write mult_ directly.
+int FelinePK::mult_of(uint64_t k) const {
+    auto it = mult_.find(k);
+    return it == mult_.end() ? 1 : it->second;
+}
+
+void FelinePK::bump_mult(vertex_t a, vertex_t b) {
+    const uint64_t k = key(a, b);
+    auto it = mult_.find(k);
+    if (it == mult_.end()) mult_.emplace(k, 2);   // was the implied one
+    else ++it->second;
+}
+
+bool FelinePK::drop_mult(vertex_t a, vertex_t b) {
+    const uint64_t k = key(a, b);
+    auto it = mult_.find(k);
+    if (it == mult_.end()) return false;          // was the implied one: nothing left
+    if (--it->second <= 1) mult_.erase(it);       // back to the implied one
+    return true;
+}
+
+// Adds the DAG edge and repairs the order. Returns whether the edge was CREATED, which
+// the caller needs in order to tell a first backing E edge from an additional one.
+// A reorder is only needed on an axis where the new edge violates the current order,
+// i.e., x(a) > x(b) or y(a) > y(b); if both already hold, reorder_for_edge is a no-op.
+static bool reorder_acyclic(DynamicGraph& g, DynIndex& idx, vertex_t a, vertex_t b) {
+    const bool created = g.dag_add_edge(a, b);
     reorder_for_edge(g, idx, a, b);
+    return created;
 }
 
 void FelinePK::insert_vertex(vertex_t v) {
@@ -212,8 +237,9 @@ void FelinePK::insert_edge(vertex_t u, vertex_t v) {
     // Does adding a->b close a cycle? Only if b already reaches a in E_DAG.
     std::vector<vertex_t> v_cycles = reduced_rectangle(g_, idx_, b, a);
     if (v_cycles.empty()) {
-        ++mult_[key(a, b)];              // one more E edge backing the E_DAG edge a->b
-        reorder_acyclic(g_, idx_, a, b); // SCC unchanged
+        // SCC unchanged. A newly created E_DAG edge is backed by exactly this one E edge,
+        // which the "absent means one" convention records by storing nothing at all.
+        if (!reorder_acyclic(g_, idx_, a, b)) bump_mult(a, b);
     } else {
         // The new edge closes a cycle, so a and b end up in one component and (u,v)
         // becomes internal — it never backs an E_DAG edge. fold_cycle transfers the
@@ -259,15 +285,18 @@ void FelinePK::fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v
     for (auto [a, b] : to_remove) {
         uint64_t k = key(a, b);
         if (!seen.insert(k).second) continue;
-        auto it = mult_.find(k);
-        int m = (it == mult_.end()) ? 0 : it->second;
-        if (it != mult_.end()) mult_.erase(it);
+        const int m = mult_of(k);                    // absent means one, not zero
+        mult_.erase(k);
         const bool a_in = cyc.count(a) != 0, b_in = cyc.count(b) != 0;
         if (a_in && b_in) continue;                  // now internal to the component
         if (a_in) folded[key(rprime, b)] += m;
         else      folded[key(a, rprime)] += m;
     }
-    for (const auto& kv : folded) mult_[kv.first] += kv.second;
+    // Store only what the convention cannot imply: a surviving count of one is the
+    // default, so writing it would put back exactly the entries this representation
+    // exists to avoid. Every key here was erased above, so assignment is safe.
+    for (const auto& kv : folded)
+        if (kv.second > 1) mult_[kv.first] = kv.second;
 
     for (auto [a, b] : to_remove) g_.dag_remove_edge(a, b);
 
@@ -331,8 +360,9 @@ void FelinePK::fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v
 void FelinePK::reinsert_dag_edge(vertex_t u, vertex_t v) {
     vertex_t a = r_.find(u), b = r_.find(v);
     if (a == b) return;   // internal to a component: it has no DAG edge
-    ++mult_[key(a, b)];   // caller guarantees each distinct E edge arrives here once
-    g_.dag_add_edge(a, b);
+    // The caller guarantees each distinct E edge arrives here once, so a DAG edge that
+    // already exists is being backed by an additional one.
+    if (!g_.dag_add_edge(a, b)) bump_mult(a, b);
     reorder_for_edge(g_, idx_, a, b);
 }
 
@@ -413,20 +443,18 @@ void FelinePK::remove_edge(vertex_t u, vertex_t v) {
         // invalidate a topological order, so the coordinates do not change either.
         // The DAG edge goes only when the last E edge backing it is gone — which the
         // multiplicity counter answers in O(1), with no scan of the digraph.
-        auto it = mult_.find(key(a, b));
-        if (it != mult_.end() && --it->second <= 0) {
-            // The E_DAG edge is about to go. If it is the one carrying b's place in the
-            // positive cut's forest, every claim below b loses its tree path and must be
-            // dropped — this is one of the only two events that can invalidate (P).
-            // The recorded parent is compared through find(), because a fold may have
-            // absorbed it into `a` since the labelling was built.
+        if (!drop_mult(a, b)) {
+            // Nothing backs the E_DAG edge any more, so it goes. If it is the one carrying
+            // b's place in the positive cut's forest, every claim below b loses its tree
+            // path and must be dropped — this is one of the only two events that can
+            // invalidate (P). The recorded parent is compared through find(), because a
+            // fold may have absorbed it into `a` since the labelling was built.
             vertex_t tp;
             if (pc_.tree_parent(b, tp)
                 && (tp == a || (r_.contains(tp) && r_.find(tp) == a))) {
                 pc_.invalidate_subtree(b);
             }
             g_.dag_remove_edge(a, b);
-            mult_.erase(it);
         }
         return;
     }
