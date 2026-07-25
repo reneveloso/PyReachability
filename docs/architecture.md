@@ -259,14 +259,24 @@ citation graph, where mean ≈ median ≈ p95 confirmed the scan ran uncondition
 The mitigation this note used to defer — a per-`E_DAG`-edge multiplicity counter
 (`FelinePK::mult_`) — is now implemented: an `E_DAG` edge exists exactly while the
 number of distinct `E` edges backing it is positive, so a removal decrements and
-tests in O(1). Measured after: 0.8µs, 1.2µs, 1.4µs on the same three graphs — a 49×
-to 432× improvement that, more importantly, no longer grows with |V|. The counter
-costs one `int` per *condensed* edge and has three non-obvious obligations, each
-guarded by a named test and proven by mutation: re-inserting an already-present `E`
-edge must not bump it (E is a simple digraph, so the edge would otherwise become
-undrainable); a fold must **sum** the counts of the edges it collapses; and a split's
-rebuild must count each distinct `E` edge once, though it discovers cross-partition
-edges twice.
+tests in O(1). Measured after: 1.0µs, 1.6µs, 6.4µs on the same three graphs, and
+**6.2µs** on the 3.77M-vertex one — a **9,279×** improvement there, and one that no
+longer grows with |V| the way the scan did.
+
+The counter has three non-obvious obligations, each guarded by a named test and proven
+by mutation against the time-axis oracle: re-inserting an already-present `E` edge must
+not bump it (E is a simple digraph, so the edge would otherwise become undrainable); a
+fold must **sum** the counts of the edges it collapses; and a split's rebuild must count
+each distinct `E` edge once, though it discovers cross-partition edges twice.
+
+It also stores **only the counts above one** — an `E_DAG` edge absent from the map is
+backed by exactly one `E` edge. That is not a micro-optimisation: a count above one needs
+two distinct `E` edges between the same pair of components, which cannot happen at all
+until a fold builds a component with more than one member, so on an SCC-condensed input
+every single count is 1. Storing them cost 16.5M entries, ~395 MB, and 17% of the build
+time on the citation graph, all to record a value the absence of an entry already implies.
+The convention lives in three accessors (`mult_of`/`bump_mult`/`drop_mult`) and nothing
+else touches the map, so it cannot be half-applied.
 
 *Not fixed — the member collection.* `split_component` still enumerates a
 component's members by scanning every vertex's representative, O(|V|), because
@@ -275,6 +285,55 @@ list maintained per component, which would make the collection O(|C|); it stays
 unbuilt until profiling shows it dominates in turn. This is the note the
 `// ... (see the design note on enumeration cost)` comment in `feline_pk.cpp`
 points to.
+
+**Design note: Feline-PK's positive cut, and why it decays.** The static FELINE decides a
+*reachable* pair outright, with a min-post nesting test over a spanning forest; the dynamic
+query had only the dominance negative cut, so every TRUE answer walked the DAG. On identical
+graphs and pairs the static answered TRUE in 0.19–0.27µs with a **flat** p95 while the
+dynamic took 2.36–2.50µs with a p95 near 9µs — and FALSE answers were already at parity, so
+the whole gap sat on the positive side.
+
+`PositiveCut` closes it, with one property that shapes everything else: unlike the dominance
+cut, which is *conservative* — corrupt it and queries do extra work but stay correct — a
+stale positive cut answers **TRUE when the truth is FALSE**. So labels are only ever
+**dropped**, never repaired. The cut decays instead of going stale, and
+`relabel_positive_cut()` is an explicit, caller-paid O(|V|+|E|) (7.3s on the citation graph).
+
+Only two events can falsify a claim, and the first non-obvious result is how few:
+- **Inserting an edge is free, with or without a fold.** Both only *add* reachability, so no
+  existing claim can turn false; and since no coordinate moves, no new claim appears either.
+  Folds are the common structural event, so this matters a great deal.
+- **Removing an edge is free** unless it drops the last `E` edge backing a forest edge.
+- **Splitting a component** is the dangerous mirror, and invalidating only its members is
+  **not enough**: a claim between two nodes *outside* it breaks when its tree path ran
+  *through* a member. Every member's subtree goes. (Mutation-tested — the members-only
+  version does produce a wrong TRUE.)
+
+Measured on TRUE answers: 0.92→0.42µs, 2.66→0.43µs, 11.11→0.77µs across the three graphs.
+Decay depends sharply on structure: `human` has 39.6k edges over 38.8k vertices — nearly a
+tree, so almost every edge is a forest edge with one backing edge — and 1,000 removals leave
+24% of the labels. The citation graph, at degree 4.4, kept **100%** across the same op mix.
+
+**Design note: scratch buffers on the traversal paths.** These traversals run once or twice
+per operation and usually touch a handful of vertices, which makes them look like obvious
+candidates for a reused buffer. Two rounds of measurement say otherwise, and the trap is
+worth recording because both wrong answers looked right at small scale:
+
+- Keeping the hash sets alive and **clearing** them cost 2× on insertion (1.72→3.36 µs/edge
+  at 39.6k edges): `clear()` is O(bucket_count), so one wide traversal taxes every narrow one
+  after it. The tell was the spread — the median tripled while the *minimum* stayed at
+  baseline, because runs that happened to stay small never grew the buckets.
+- Replacing `clear()` with a generation stamp fixed that (1.65 µs/edge) and then made the
+  3.77M-vertex build **worse than either** — 684.8s → 820.1s — because the map grows toward
+  the vertex count and the build pays every rehash on the way up. The op replay afterwards
+  ran on the fully grown map and looked excellent, which is exactly how a front-loaded cost
+  hides.
+
+So the **persistence** was the mistake, not the clearing. The sets are constructed per call,
+where a small traversal gets a small container with good locality; the **stacks are reused**,
+because `clear()` on a vector of trivial types is O(1) and has no equivalent trap. Final:
+1.586 µs/edge against the 1.721 this work started from, and the citation-graph build at
+600.1s against 604.7s — with the multiplicity counter and the positive cut both included.
 
 ## Testing strategy
 

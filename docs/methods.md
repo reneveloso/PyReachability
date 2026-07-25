@@ -152,17 +152,26 @@ the Table 1 coverage claim above.
   **Fidelity note:** the implementation deliberately departs from the thesis's
   Alg. 10 in two coupled ways, because the text's reorder is unsound as written —
   see [`fidelity.md`](fidelity.md). Being faithful to that text would be a bug.
-  **Known limits, both inherited from the reference implementation:**
-  *(a)* **batch insertion is future work** — `insert_edges` works, but it is the
-  ABC's default loop over `insert_edge`, which is why `FelinePK.supports` does not
-  declare `edge_insert_batch`; *(b)* **`remove_edge` is linear in |V| when the removal
-  splits a component**, because the component's members are enumerated by scanning the
-  vertex set. Its other branch — a removal between two components — used to pay the
-  same scan and no longer does: a per-`E_DAG`-edge multiplicity counter decides in O(1)
-  whether the last backing edge is gone, which measured 49×–432× faster across
-  5.6k–38.8k vertices and, unlike the scan, stops growing with |V|. The remaining scan
-  and the fix still on the table are in
+  **Departures from the reference implementation, all measured:** the port started as a
+  faithful one and has since been optimised past it in three places, each documented in
   [`architecture.md`](architecture.md#dynamic-methods-what-differs).
+  *(a)* **`remove_edge` between two components is O(1)**, where the reference rescanned the
+  digraph for a surviving link. A per-`E_DAG`-edge multiplicity counter answers it directly:
+  57.5 ms → **6.2 µs** on a 3.77M-vertex citation graph (**9,279×**), and the cost no longer
+  grows with |V|.
+  *(b)* **The query has an exact positive cut** — min-post nesting over a spanning forest,
+  the filter the static FELINE has and the reference's dynamic query did not. TRUE answers
+  went 11.11 µs → **0.77 µs** at 38.8k vertices. It is maintained by *decay*: updates only
+  ever drop labels, never repair them, because a stale positive cut would answer TRUE where
+  the truth is FALSE. `relabel_positive_cut()` buys a fresh one for O(|V|+|E|).
+  *(c)* **The traversal stacks are reused between calls** (the hash sets deliberately are
+  not — see the note; reusing those measured worse at scale, twice).
+  **Known limits:** *(i)* **batch insertion is future work** — `insert_edges` works, but it
+  is the ABC's default loop over `insert_edge`, which is why `FelinePK.supports` does not
+  declare `edge_insert_batch`; *(ii)* **`remove_edge` is still linear in |V| when the removal
+  splits a component**, because the members are enumerated by scanning the vertex set;
+  union-find cannot list a set's members and the per-component member list that would fix it
+  stays unbuilt until profiling shows it dominates in turn.
 
 - ✅ **DAGGER** (dynamic, I&D) — H. Yıldırım, V. Chaoji, M. J. Zaki, *DAGGER: A
   Scalable Index for Reachability Queries in Large Dynamic Graphs*, arXiv:1301.0977,
