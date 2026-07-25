@@ -6,7 +6,7 @@ import gzip
 import array as _pyarray
 from libcpp.vector cimport vector
 from libcpp.utility cimport pair
-from ._core cimport CSRGraph, vid_t, bfs_reaches, Condensation, scc_condense, Grail, Feline, PLL, TC, TreeCover, BFL, ChainCover, PReaCH, TwoHop, TFLabel, TOL, HL, OReach, ThreeHop, PathHop, Ferrari, DualLabeling, TreeSSPI, GRIPP, PathTree, IP, OptimalChainCover, FelinePK, vertex_t, Dagger
+from ._core cimport CSRGraph, vid_t, bfs_reaches, Condensation, scc_condense, Grail, Feline, PLL, TC, TreeCover, BFL, ChainCover, PReaCH, TwoHop, TFLabel, TOL, HL, OReach, ThreeHop, PathHop, Ferrari, DualLabeling, TreeSSPI, GRIPP, PathTree, IP, OptimalChainCover, FelinePK, PositiveCut, vertex_t, Dagger
 
 cnp.import_array()
 
@@ -1640,6 +1640,11 @@ cdef class _FelinePKCore:
             while it != end:
                 self._pk.insert_edge(<vertex_t>u, <vertex_t>it[0])
                 it += 1
+        # Seed the exact positive cut once, over the graph as just built. It is never
+        # rebuilt automatically afterwards: updates only ever drop labels, so the cut
+        # decays rather than going stale. Call relabel_positive_cut() to pay for a fresh
+        # one when the decay has cost more than the relabelling would.
+        self._pk.relabel_positive_cut()
         self._built = True
 
     def _check(self, int v):
@@ -1688,6 +1693,16 @@ cdef class _FelinePKCore:
         for i in range(m):
             ov[i] = 1 if pk.reachable(<vertex_t>pv[i, 0], <vertex_t>pv[i, 1]) else 0
         return out.view(np.bool_)
+
+    def relabel_positive_cut(self):
+        if not self._built:
+            raise RuntimeError("index not built")
+        self._pk.relabel_positive_cut()
+
+    def positive_cut_labelled(self):
+        if not self._built:
+            raise RuntimeError("index not built")
+        return self._pk.positive_cut().labelled_count()
 
     def index_size_bytes(self):
         if not self._built:

@@ -55,9 +55,10 @@ void DynamicGraph::dag_remove_vertex(vertex_t a) {
     dag_in_.erase(a);
 }
 
-void DynamicGraph::dag_add_edge(vertex_t a, vertex_t b) {
-    dag_out_[a].insert(b);
+bool DynamicGraph::dag_add_edge(vertex_t a, vertex_t b) {
+    const bool created = dag_out_[a].insert(b).second;
     dag_in_[b].insert(a);
+    return created;
 }
 
 void DynamicGraph::dag_remove_edge(vertex_t a, vertex_t b) {

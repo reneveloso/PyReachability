@@ -27,12 +27,21 @@ static inline int64_t coord(const DynIndex& idx, Coord c, vertex_t r) {
 //     on `c` is < hi. DFS from `start` = b, recursing into a successor s only if
 //     coord(s) < hi.
 // Explicit stack, no recursion; visited set dedupes.
-static std::vector<vertex_t> collect_in_band(const DynamicGraph& g, const DynIndex& idx,
-                                             Coord c, vertex_t start, int64_t lo,
-                                             int64_t hi, bool follow_pred) {
-    std::unordered_set<vertex_t> visited;
-    std::vector<vertex_t> out;
-    std::vector<vertex_t> stk;
+//
+// `out` is an out-parameter, and the visited/stack scratch is reused between calls, so a
+// reorder does not allocate: this runs twice per violated axis on every edge insertion,
+// and constructing a hash set each time cost more than the traversals themselves on the
+// short bands that dominate. Reuse is safe because the traversal never nests — it
+// returns before its caller touches the buffers again — and thread_local keeps
+// concurrent FelinePK instances from sharing them.
+static void collect_in_band(const DynamicGraph& g, const DynIndex& idx,
+                            Coord c, vertex_t start, int64_t lo,
+                            int64_t hi, bool follow_pred, std::vector<vertex_t>& out) {
+    std::unordered_set<vertex_t> visited;   // per call: see the note above
+    thread_local std::vector<vertex_t> stk;
+    stk.clear();
+    out.clear();
+
     visited.insert(start);
     stk.push_back(start);
     while (!stk.empty()) {
@@ -46,7 +55,6 @@ static std::vector<vertex_t> collect_in_band(const DynamicGraph& g, const DynInd
                 if (coord(idx, c, s) < hi && visited.insert(s).second) stk.push_back(s);
         }
     }
-    return out;
 }
 
 // Structured merge rank on coordinate `c`: every Sig_B vertex ranks below every Sig_F
@@ -118,11 +126,14 @@ static std::vector<uint32_t> identity_rank(const DynIndex& idx, Coord c,
 // keeps every δ within the classical bounded ancestor/descendant band per axis.
 static void reorder_axis(DynamicGraph& g, DynIndex& idx, Coord c, vertex_t a, vertex_t b) {
     int64_t lo = coord(idx, c, b), hi = coord(idx, c, a);
-    std::vector<vertex_t> sig_b = collect_in_band(g, idx, c, a, lo, hi, /*follow_pred=*/true);
-    std::vector<vertex_t> sig_f = collect_in_band(g, idx, c, b, lo, hi, /*follow_pred=*/false);
+    // Distinct buffers: the second traversal must not clobber the first one's result.
+    thread_local std::vector<vertex_t> sig_b, sig_f, delta;
+    std::unordered_set<vertex_t> sigB_membership;   // per call
+    collect_in_band(g, idx, c, a, lo, hi, /*follow_pred=*/true, sig_b);
+    collect_in_band(g, idx, c, b, lo, hi, /*follow_pred=*/false, sig_f);
 
-    std::unordered_set<vertex_t> sigB_membership(sig_b.begin(), sig_b.end());
-    std::vector<vertex_t> delta = sig_b;
+    sigB_membership.insert(sig_b.begin(), sig_b.end());
+    delta = sig_b;
     for (vertex_t w : sig_f)
         if (!sigB_membership.count(w)) delta.push_back(w); // dedupe: keep as Sig_B if overlap
 
@@ -147,12 +158,37 @@ static void reorder_for_edge(DynamicGraph& g, DynIndex& idx, vertex_t a, vertex_
     if (y_bad) reorder_axis(g, idx, Coord::Y, a, b);
 }
 
-static void reorder_acyclic(DynamicGraph& g, DynIndex& idx, vertex_t a, vertex_t b) {
-    // A reorder is only needed on an axis where the new edge violates the current
-    // order, i.e., x(a) > x(b) or y(a) > y(b). If both already hold (a before b on
-    // both axes), reorder_for_edge is a no-op. Add the DAG edge, then reorder.
-    g.dag_add_edge(a, b);
+// Multiplicity accessors. All three encode the same convention in one place: an E_DAG
+// edge that is absent from mult_ is backed by exactly one E edge. Nothing else may read
+// or write mult_ directly.
+int FelinePK::mult_of(uint64_t k) const {
+    auto it = mult_.find(k);
+    return it == mult_.end() ? 1 : it->second;
+}
+
+void FelinePK::bump_mult(vertex_t a, vertex_t b) {
+    const uint64_t k = key(a, b);
+    auto it = mult_.find(k);
+    if (it == mult_.end()) mult_.emplace(k, 2);   // was the implied one
+    else ++it->second;
+}
+
+bool FelinePK::drop_mult(vertex_t a, vertex_t b) {
+    const uint64_t k = key(a, b);
+    auto it = mult_.find(k);
+    if (it == mult_.end()) return false;          // was the implied one: nothing left
+    if (--it->second <= 1) mult_.erase(it);       // back to the implied one
+    return true;
+}
+
+// Adds the DAG edge and repairs the order. Returns whether the edge was CREATED, which
+// the caller needs in order to tell a first backing E edge from an additional one.
+// A reorder is only needed on an axis where the new edge violates the current order,
+// i.e., x(a) > x(b) or y(a) > y(b); if both already hold, reorder_for_edge is a no-op.
+static bool reorder_acyclic(DynamicGraph& g, DynIndex& idx, vertex_t a, vertex_t b) {
+    const bool created = g.dag_add_edge(a, b);
     reorder_for_edge(g, idx, a, b);
+    return created;
 }
 
 void FelinePK::insert_vertex(vertex_t v) {
@@ -165,6 +201,10 @@ void FelinePK::insert_vertex(vertex_t v) {
 
 void FelinePK::remove_vertex(vertex_t v) {
     // Alg. 8: reverse of Alg. 7 (v must be isolated in E and its own representative).
+    // v is isolated, so any forest edge it once carried already lost its backing through
+    // remove_edge, which invalidated below it — erase_node only has to close the hole v
+    // leaves in the forest so later subtree walks still reach whatever hangs under it.
+    pc_.erase_node(v);
     idx_.remove(v);
     r_.erase(v);
     g_.dag_remove_vertex(v);
@@ -175,22 +215,33 @@ bool FelinePK::reachable(vertex_t u, vertex_t v) {
     if (!r_.contains(u) || !r_.contains(v)) return false;
     vertex_t a = r_.find(u), b = r_.find(v);
     if (a == b) return true; // same SCC
-    return dyn_reachable(g_, idx_, a, b);
+    return dyn_reachable(g_, idx_, a, b, &pc_);
 }
+
+void FelinePK::relabel_positive_cut() { pc_.label_all(g_); }
 
 void FelinePK::insert_edge(vertex_t u, vertex_t v) {
     // Endpoints are auto-created if absent, so edges are self-bootstrapping.
     if (!r_.contains(u)) insert_vertex(u);
     if (!r_.contains(v)) insert_vertex(v);
+    // E is a simple digraph: re-inserting an edge that is already there is a no-op, and
+    // must stay one. Without this guard mult_ would be bumped twice for a single E edge,
+    // and the E_DAG edge could never be drained back to zero by remove_edge.
+    if (g_.has_edge(u, v)) return;
     g_.add_edge(u, v);
     vertex_t a = r_.find(u), b = r_.find(v);
-    if (a == b) return; // internal SCC edge
+    if (a == b) return; // internal SCC edge: no E_DAG edge, so nothing to count
 
     // Does adding a->b close a cycle? Only if b already reaches a in E_DAG.
     std::vector<vertex_t> v_cycles = reduced_rectangle(g_, idx_, b, a);
     if (v_cycles.empty()) {
-        reorder_acyclic(g_, idx_, a, b); // SCC unchanged
+        // SCC unchanged. A newly created E_DAG edge is backed by exactly this one E edge,
+        // which the "absent means one" convention records by storing nothing at all.
+        if (!reorder_acyclic(g_, idx_, a, b)) bump_mult(a, b);
     } else {
+        // The new edge closes a cycle, so a and b end up in one component and (u,v)
+        // becomes internal — it never backs an E_DAG edge. fold_cycle transfers the
+        // counts of the edges the fold collapses.
         fold_cycle(u, v, v_cycles);      // SCC changed
     }
 }
@@ -220,6 +271,31 @@ void FelinePK::fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v
         for (vertex_t s : g_.dag_succ(c)) to_remove.push_back({c, s});
         for (vertex_t p : g_.dag_pred(c)) to_remove.push_back({p, c});
     }
+
+    // Transfer the multiplicities of the collapsing edges onto the edges that replace
+    // them. An edge with BOTH endpoints in the fold becomes internal and its count is
+    // dropped; otherwise the folded endpoint is rewritten to r'. Counts are SUMMED,
+    // because two distinct E_DAG edges can collapse onto the same (r', s) or (p, r').
+    // `to_remove` lists an edge internal to `cyc` twice (once via succ, once via pred),
+    // so the packed key is deduped first — counting it twice would inflate the sum.
+    std::unordered_map<uint64_t, int> folded;
+    std::unordered_set<uint64_t> seen;
+    for (auto [a, b] : to_remove) {
+        uint64_t k = key(a, b);
+        if (!seen.insert(k).second) continue;
+        const int m = mult_of(k);                    // absent means one, not zero
+        mult_.erase(k);
+        const bool a_in = cyc.count(a) != 0, b_in = cyc.count(b) != 0;
+        if (a_in && b_in) continue;                  // now internal to the component
+        if (a_in) folded[key(rprime, b)] += m;
+        else      folded[key(a, rprime)] += m;
+    }
+    // Store only what the convention cannot imply: a surviving count of one is the
+    // default, so writing it would put back exactly the entries this representation
+    // exists to avoid. Every key here was erased above, so assignment is safe.
+    for (const auto& kv : folded)
+        if (kv.second > 1) mult_[kv.first] = kv.second;
+
     for (auto [a, b] : to_remove) g_.dag_remove_edge(a, b);
 
     // Union r: all folded reps map to r'.
@@ -275,19 +351,6 @@ void FelinePK::fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v
     assert(all_satisfied() && "fold_cycle: r' reposition hit safety cap without satisfying all incident edges");
 }
 
-// True iff some edge of E still runs from the component represented by `a` to the one
-// represented by `b`. Scans the digraph (see the design note on enumeration cost).
-static bool components_still_linked(const DynamicGraph& g, Representative& r,
-                                    vertex_t a, vertex_t b) {
-    for (const auto& kv : g.out_all()) {
-        vertex_t w = kv.first;
-        if (!r.contains(w) || r.find(w) != a) continue;
-        for (vertex_t k : kv.second)
-            if (r.contains(k) && r.find(k) == b) return true;
-    }
-    return false;
-}
-
 // Re-establish the E_DAG edge for an existing E edge (u,v) whose endpoints'
 // representatives may have just changed. No cycle test is needed: the caller has just
 // run Tarjan, so a re-inserted edge can never close a cycle. Reorders only the axes the
@@ -295,7 +358,9 @@ static bool components_still_linked(const DynamicGraph& g, Representative& r,
 void FelinePK::reinsert_dag_edge(vertex_t u, vertex_t v) {
     vertex_t a = r_.find(u), b = r_.find(v);
     if (a == b) return;   // internal to a component: it has no DAG edge
-    g_.dag_add_edge(a, b);
+    // The caller guarantees each distinct E edge arrives here once, so a DAG edge that
+    // already exists is being backed by an additional one.
+    if (!g_.dag_add_edge(a, b)) bump_mult(a, b);
     reorder_for_edge(g_, idx_, a, b);
 }
 
@@ -312,10 +377,28 @@ void FelinePK::split_component(vertex_t old_rep, vertex_t u, vertex_t v) {
     // Does u still reach v without leaving the component? If so, nothing changed.
     if (reachable_within(g_, C_set, u, v)) return;
 
-    // The component broke apart. Disconnect the old representative from the DAG.
+    // The component broke apart, so this is the second — and more dangerous — of the two
+    // events that can invalidate the positive cut's (P): a split REMOVES reachability.
+    // Every member is invalidated together with everything below it in the forest, and it
+    // has to be every member, not just old_rep. Two distinct hazards need that:
+    //   - a representative re-elected from a former member would otherwise resume with a
+    //     stale window, exactly as it resumes with its old X/Y coordinate;
+    //   - a claim between two nodes OUTSIDE the component breaks when its tree path ran
+    //     THROUGH a member — and that member need not be old_rep, so invalidating only
+    //     old_rep's subtree would leave the claim standing and wrong.
+    // Members that were absorbed by an earlier fold carry no label, so this loop is a
+    // handful of misses in the common case. It costs nothing asymptotically either way:
+    // collecting C above is already O(|V|).
+    for (vertex_t w : C) pc_.invalidate_subtree(w);
+
+    // Disconnect the old representative from the DAG.
     std::vector<std::pair<vertex_t, vertex_t>> to_remove;
     for (vertex_t s : g_.dag_succ(old_rep)) to_remove.push_back({old_rep, s});
     for (vertex_t p : g_.dag_pred(old_rep)) to_remove.push_back({p, old_rep});
+    // Every E_DAG edge touching the component is about to be rebuilt against the new
+    // representatives, so its old count is stale. Erasing exactly these keys is O(degree)
+    // — scanning mult_ for entries mentioning old_rep would not be.
+    for (const auto& e : to_remove) mult_.erase(key(e.first, e.second));
     for (const auto& e : to_remove) g_.dag_remove_edge(e.first, e.second);
     g_.dag_remove_vertex(old_rep);
 
@@ -336,9 +419,14 @@ void FelinePK::split_component(vertex_t old_rep, vertex_t u, vertex_t v) {
     // reinsert_dag_edge call adds exactly one edge to an otherwise index-consistent DAG,
     // which is precisely reorder_for_edge's proven single-edge contract; fold_cycle instead
     // adds many edges before any reorder runs, so one pass there is not guaranteed enough.
+    // An E edge whose two endpoints land in DIFFERENT partitions is discovered twice —
+    // once as a successor of its tail, once as a predecessor of its head — so the packed
+    // key is deduped. Without this each such edge would be counted twice in mult_, and
+    // the E_DAG edge would survive a removal that should have dropped it.
+    std::unordered_set<uint64_t> seen_e;
     for (vertex_t w : C) {
-        for (vertex_t k : g_.succ(w)) reinsert_dag_edge(w, k);
-        for (vertex_t p : g_.pred(w)) reinsert_dag_edge(p, w);
+        for (vertex_t k : g_.succ(w)) if (seen_e.insert(key(w, k)).second) reinsert_dag_edge(w, k);
+        for (vertex_t p : g_.pred(w)) if (seen_e.insert(key(p, w)).second) reinsert_dag_edge(p, w);
     }
 }
 
@@ -351,8 +439,21 @@ void FelinePK::remove_edge(vertex_t u, vertex_t v) {
     if (a != b) {
         // Different components: r does not change, and removing an edge can never
         // invalidate a topological order, so the coordinates do not change either.
-        // The DAG edge goes only if no other E edge still links the two components.
-        if (!components_still_linked(g_, r_, a, b)) g_.dag_remove_edge(a, b);
+        // The DAG edge goes only when the last E edge backing it is gone — which the
+        // multiplicity counter answers in O(1), with no scan of the digraph.
+        if (!drop_mult(a, b)) {
+            // Nothing backs the E_DAG edge any more, so it goes. If it is the one carrying
+            // b's place in the positive cut's forest, every claim below b loses its tree
+            // path and must be dropped — this is one of the only two events that can
+            // invalidate (P). The recorded parent is compared through find(), because a
+            // fold may have absorbed it into `a` since the labelling was built.
+            vertex_t tp;
+            if (pc_.tree_parent(b, tp)
+                && (tp == a || (r_.contains(tp) && r_.find(tp) == a))) {
+                pc_.invalidate_subtree(b);
+            }
+            g_.dag_remove_edge(a, b);
+        }
         return;
     }
     split_component(a, u, v);
@@ -363,7 +464,9 @@ std::size_t FelinePK::index_size_bytes() const {
     // overhead. The reference implementation has no equivalent method (it was a
     // research tool, not a benchmarked catalog entry); this exists because
     // ReachabilityIndex requires the property and the benchmark harness reads it.
-    return idx_.size_bytes() + r_.size_bytes();
+    const std::size_t mult_bytes =
+        mult_.size() * (sizeof(uint64_t) + sizeof(int)) + mult_.bucket_count() * sizeof(void*);
+    return idx_.size_bytes() + r_.size_bytes() + mult_bytes + pc_.size_bytes();
 }
 
 } // namespace reachability::dynamic
