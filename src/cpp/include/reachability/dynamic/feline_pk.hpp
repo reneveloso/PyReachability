@@ -4,6 +4,8 @@
 #include "reachability/dynamic/index.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace reachability::dynamic {
@@ -31,10 +33,10 @@ public:
     // their representatives; same representative means reachable (one SCC).
     bool reachable(vertex_t u, vertex_t v);
 
-    // Estimated resident size of the index structures (DynIndex's coordinate maps plus
-    // Representative's parent/rank maps). Not part of the reference implementation — the
-    // reference had no such method — but ReachabilityIndex requires the property. See the
-    // .cpp for what "estimated" means here.
+    // Estimated resident size of the index structures (DynIndex's coordinate maps,
+    // Representative's parent/rank maps, and the E_DAG multiplicity map). Not part of the
+    // reference implementation — the reference had no such method — but ReachabilityIndex
+    // requires the property. See the .cpp for what "estimated" means here.
     std::size_t index_size_bytes() const;
 
     const DynamicGraph& graph() const { return g_; }
@@ -42,6 +44,11 @@ public:
     const DynIndex& index() const { return idx_; }
 
 private:
+    // Packed (tail, head) key for mult_. Both are representatives, so uint32 each.
+    static uint64_t key(vertex_t a, vertex_t b) {
+        return (static_cast<uint64_t>(a) << 32) | static_cast<uint64_t>(b);
+    }
+
     void fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v_cycles);
     void reinsert_dag_edge(vertex_t u, vertex_t v);
     void split_component(vertex_t old_rep, vertex_t u, vertex_t v);
@@ -49,6 +56,16 @@ private:
     DynamicGraph g_;
     Representative r_;
     DynIndex idx_;
+
+    // How many DISTINCT E edges (u,v) currently satisfy r(u)==a and r(v)==b, for each
+    // E_DAG edge (a,b). An E_DAG edge exists exactly while its count is positive, so
+    // remove_edge decides whether to drop it in O(1) instead of scanning the digraph for
+    // a surviving link (the "enumeration cost" design note in docs/architecture.md).
+    // E is a SIMPLE digraph, so "distinct E edge" is what is counted: re-inserting an
+    // edge that is already present must not bump the count, or the E_DAG edge could never
+    // be drained. Component merges sum the counts of the edges they collapse; splits
+    // recompute them for the new representatives.
+    std::unordered_map<uint64_t, int> mult_;
 };
 
 } // namespace reachability::dynamic

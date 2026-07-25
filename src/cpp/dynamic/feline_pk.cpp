@@ -182,15 +182,23 @@ void FelinePK::insert_edge(vertex_t u, vertex_t v) {
     // Endpoints are auto-created if absent, so edges are self-bootstrapping.
     if (!r_.contains(u)) insert_vertex(u);
     if (!r_.contains(v)) insert_vertex(v);
+    // E is a simple digraph: re-inserting an edge that is already there is a no-op, and
+    // must stay one. Without this guard mult_ would be bumped twice for a single E edge,
+    // and the E_DAG edge could never be drained back to zero by remove_edge.
+    if (g_.has_edge(u, v)) return;
     g_.add_edge(u, v);
     vertex_t a = r_.find(u), b = r_.find(v);
-    if (a == b) return; // internal SCC edge
+    if (a == b) return; // internal SCC edge: no E_DAG edge, so nothing to count
 
     // Does adding a->b close a cycle? Only if b already reaches a in E_DAG.
     std::vector<vertex_t> v_cycles = reduced_rectangle(g_, idx_, b, a);
     if (v_cycles.empty()) {
+        ++mult_[key(a, b)];              // one more E edge backing the E_DAG edge a->b
         reorder_acyclic(g_, idx_, a, b); // SCC unchanged
     } else {
+        // The new edge closes a cycle, so a and b end up in one component and (u,v)
+        // becomes internal — it never backs an E_DAG edge. fold_cycle transfers the
+        // counts of the edges the fold collapses.
         fold_cycle(u, v, v_cycles);      // SCC changed
     }
 }
@@ -220,6 +228,28 @@ void FelinePK::fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v
         for (vertex_t s : g_.dag_succ(c)) to_remove.push_back({c, s});
         for (vertex_t p : g_.dag_pred(c)) to_remove.push_back({p, c});
     }
+
+    // Transfer the multiplicities of the collapsing edges onto the edges that replace
+    // them. An edge with BOTH endpoints in the fold becomes internal and its count is
+    // dropped; otherwise the folded endpoint is rewritten to r'. Counts are SUMMED,
+    // because two distinct E_DAG edges can collapse onto the same (r', s) or (p, r').
+    // `to_remove` lists an edge internal to `cyc` twice (once via succ, once via pred),
+    // so the packed key is deduped first — counting it twice would inflate the sum.
+    std::unordered_map<uint64_t, int> folded;
+    std::unordered_set<uint64_t> seen;
+    for (auto [a, b] : to_remove) {
+        uint64_t k = key(a, b);
+        if (!seen.insert(k).second) continue;
+        auto it = mult_.find(k);
+        int m = (it == mult_.end()) ? 0 : it->second;
+        if (it != mult_.end()) mult_.erase(it);
+        const bool a_in = cyc.count(a) != 0, b_in = cyc.count(b) != 0;
+        if (a_in && b_in) continue;                  // now internal to the component
+        if (a_in) folded[key(rprime, b)] += m;
+        else      folded[key(a, rprime)] += m;
+    }
+    for (const auto& kv : folded) mult_[kv.first] += kv.second;
+
     for (auto [a, b] : to_remove) g_.dag_remove_edge(a, b);
 
     // Union r: all folded reps map to r'.
@@ -275,19 +305,6 @@ void FelinePK::fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v
     assert(all_satisfied() && "fold_cycle: r' reposition hit safety cap without satisfying all incident edges");
 }
 
-// True iff some edge of E still runs from the component represented by `a` to the one
-// represented by `b`. Scans the digraph (see the design note on enumeration cost).
-static bool components_still_linked(const DynamicGraph& g, Representative& r,
-                                    vertex_t a, vertex_t b) {
-    for (const auto& kv : g.out_all()) {
-        vertex_t w = kv.first;
-        if (!r.contains(w) || r.find(w) != a) continue;
-        for (vertex_t k : kv.second)
-            if (r.contains(k) && r.find(k) == b) return true;
-    }
-    return false;
-}
-
 // Re-establish the E_DAG edge for an existing E edge (u,v) whose endpoints'
 // representatives may have just changed. No cycle test is needed: the caller has just
 // run Tarjan, so a re-inserted edge can never close a cycle. Reorders only the axes the
@@ -295,6 +312,7 @@ static bool components_still_linked(const DynamicGraph& g, Representative& r,
 void FelinePK::reinsert_dag_edge(vertex_t u, vertex_t v) {
     vertex_t a = r_.find(u), b = r_.find(v);
     if (a == b) return;   // internal to a component: it has no DAG edge
+    ++mult_[key(a, b)];   // caller guarantees each distinct E edge arrives here once
     g_.dag_add_edge(a, b);
     reorder_for_edge(g_, idx_, a, b);
 }
@@ -316,6 +334,10 @@ void FelinePK::split_component(vertex_t old_rep, vertex_t u, vertex_t v) {
     std::vector<std::pair<vertex_t, vertex_t>> to_remove;
     for (vertex_t s : g_.dag_succ(old_rep)) to_remove.push_back({old_rep, s});
     for (vertex_t p : g_.dag_pred(old_rep)) to_remove.push_back({p, old_rep});
+    // Every E_DAG edge touching the component is about to be rebuilt against the new
+    // representatives, so its old count is stale. Erasing exactly these keys is O(degree)
+    // — scanning mult_ for entries mentioning old_rep would not be.
+    for (const auto& e : to_remove) mult_.erase(key(e.first, e.second));
     for (const auto& e : to_remove) g_.dag_remove_edge(e.first, e.second);
     g_.dag_remove_vertex(old_rep);
 
@@ -336,9 +358,14 @@ void FelinePK::split_component(vertex_t old_rep, vertex_t u, vertex_t v) {
     // reinsert_dag_edge call adds exactly one edge to an otherwise index-consistent DAG,
     // which is precisely reorder_for_edge's proven single-edge contract; fold_cycle instead
     // adds many edges before any reorder runs, so one pass there is not guaranteed enough.
+    // An E edge whose two endpoints land in DIFFERENT partitions is discovered twice —
+    // once as a successor of its tail, once as a predecessor of its head — so the packed
+    // key is deduped. Without this each such edge would be counted twice in mult_, and
+    // the E_DAG edge would survive a removal that should have dropped it.
+    std::unordered_set<uint64_t> seen_e;
     for (vertex_t w : C) {
-        for (vertex_t k : g_.succ(w)) reinsert_dag_edge(w, k);
-        for (vertex_t p : g_.pred(w)) reinsert_dag_edge(p, w);
+        for (vertex_t k : g_.succ(w)) if (seen_e.insert(key(w, k)).second) reinsert_dag_edge(w, k);
+        for (vertex_t p : g_.pred(w)) if (seen_e.insert(key(p, w)).second) reinsert_dag_edge(p, w);
     }
 }
 
@@ -351,8 +378,13 @@ void FelinePK::remove_edge(vertex_t u, vertex_t v) {
     if (a != b) {
         // Different components: r does not change, and removing an edge can never
         // invalidate a topological order, so the coordinates do not change either.
-        // The DAG edge goes only if no other E edge still links the two components.
-        if (!components_still_linked(g_, r_, a, b)) g_.dag_remove_edge(a, b);
+        // The DAG edge goes only when the last E edge backing it is gone — which the
+        // multiplicity counter answers in O(1), with no scan of the digraph.
+        auto it = mult_.find(key(a, b));
+        if (it != mult_.end() && --it->second <= 0) {
+            g_.dag_remove_edge(a, b);
+            mult_.erase(it);
+        }
         return;
     }
     split_component(a, u, v);
@@ -363,7 +395,9 @@ std::size_t FelinePK::index_size_bytes() const {
     // overhead. The reference implementation has no equivalent method (it was a
     // research tool, not a benchmarked catalog entry); this exists because
     // ReachabilityIndex requires the property and the benchmark harness reads it.
-    return idx_.size_bytes() + r_.size_bytes();
+    const std::size_t mult_bytes =
+        mult_.size() * (sizeof(uint64_t) + sizeof(int)) + mult_.bucket_count() * sizeof(void*);
+    return idx_.size_bytes() + r_.size_bytes() + mult_bytes;
 }
 
 } // namespace reachability::dynamic

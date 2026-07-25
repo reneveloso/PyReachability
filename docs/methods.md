@@ -155,11 +155,14 @@ the Table 1 coverage claim above.
   **Known limits, both inherited from the reference implementation:**
   *(a)* **batch insertion is future work** — `insert_edges` works, but it is the
   ABC's default loop over `insert_edge`, which is why `FelinePK.supports` does not
-  declare `edge_insert_batch`; *(b)* **`remove_edge` scans the vertex set**, so it
-  is linear in |V| on both of its branches, while `insert_edge` is local. The
-  trade-off and the two known fixes are in
-  [`architecture.md`](architecture.md#dynamic-methods-what-differs); neither is
-  implemented until profiling says it matters.
+  declare `edge_insert_batch`; *(b)* **`remove_edge` is linear in |V| when the removal
+  splits a component**, because the component's members are enumerated by scanning the
+  vertex set. Its other branch — a removal between two components — used to pay the
+  same scan and no longer does: a per-`E_DAG`-edge multiplicity counter decides in O(1)
+  whether the last backing edge is gone, which measured 49×–432× faster across
+  5.6k–38.8k vertices and, unlike the scan, stops growing with |V|. The remaining scan
+  and the fix still on the table are in
+  [`architecture.md`](architecture.md#dynamic-methods-what-differs).
 
 - ✅ **DAGGER** (dynamic, I&D) — H. Yıldırım, V. Chaoji, M. J. Zaki, *DAGGER: A
   Scalable Index for Reachability Queries in Large Dynamic Graphs*, arXiv:1301.0977,

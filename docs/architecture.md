@@ -247,19 +247,34 @@ then evolves under the same `insert_edge`/`remove_edge`/`insert_vertex`/`remove_
 operations as everything else in this section.
 
 **Design note: enumeration cost in Feline-PK's `remove_edge`.** Two operations in
-`feline_pk.cpp` scan the whole maintained digraph instead of touching only the
-affected component: `components_still_linked` (after an edge is removed, does any
-other `E` edge still link the same two components? — O(|V|+|E|), since it walks
-every vertex's successor list) and `split_component`'s member collection (union-find
-alone cannot list a set's members — O(|V|), since it only inspects each vertex's
-representative, not its edges). Two mitigations were considered and deliberately
-**not** built: a per-`E_DAG`-edge multiplicity counter, which would make
-`components_still_linked` O(1) (decrement and test, no scan); and an explicit
-member list maintained per component, which would make the collection O(|C|)
-instead of O(|V|). Neither is implemented until profiling shows the scan actually
-dominates — this is the note the
-`// ... (see the design note on enumeration cost)` comments in `feline_pk.cpp`
-point to.
+`feline_pk.cpp` scanned the whole maintained digraph instead of touching only the
+affected component. The first has been fixed; the second has not.
+
+*Fixed — the inter-component branch.* `components_still_linked` answered "after this
+edge is removed, does any other `E` edge still link the same two components?" by
+walking every vertex's successor list, O(|V|+|E|), on **every** removal. Profiling
+showed it dominated outright: the median `remove_edge` grew 39µs → 125µs → 605µs
+across 5.6k, 12.5k and 38.8k vertices, and reached **57.6 ms** on a 3.77M-vertex
+citation graph, where mean ≈ median ≈ p95 confirmed the scan ran unconditionally.
+The mitigation this note used to defer — a per-`E_DAG`-edge multiplicity counter
+(`FelinePK::mult_`) — is now implemented: an `E_DAG` edge exists exactly while the
+number of distinct `E` edges backing it is positive, so a removal decrements and
+tests in O(1). Measured after: 0.8µs, 1.2µs, 1.4µs on the same three graphs — a 49×
+to 432× improvement that, more importantly, no longer grows with |V|. The counter
+costs one `int` per *condensed* edge and has three non-obvious obligations, each
+guarded by a named test and proven by mutation: re-inserting an already-present `E`
+edge must not bump it (E is a simple digraph, so the edge would otherwise become
+undrainable); a fold must **sum** the counts of the edges it collapses; and a split's
+rebuild must count each distinct `E` edge once, though it discovers cross-partition
+edges twice.
+
+*Not fixed — the member collection.* `split_component` still enumerates a
+component's members by scanning every vertex's representative, O(|V|), because
+union-find alone cannot list a set's members. The mitigation is an explicit member
+list maintained per component, which would make the collection O(|C|); it stays
+unbuilt until profiling shows it dominates in turn. This is the note the
+`// ... (see the design note on enumeration cost)` comment in `feline_pk.cpp`
+points to.
 
 ## Testing strategy
 

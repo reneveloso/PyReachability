@@ -113,6 +113,45 @@ TEST_CASE("FelinePK: a parallel edge keeps the DAG edge alive") {
     CHECK(pk.reachable(2, 3));
 }
 
+TEST_CASE("FelinePK: re-inserting an existing edge does not leak multiplicity") {
+    // E is a simple digraph, so inserting an edge that is already there is a no-op — and
+    // must stay one all the way down to the E_DAG edge's backing count. If the second
+    // insert also bumped that count, a single remove_edge could never drain it and the
+    // E_DAG edge would outlive the only E edge that ever justified it.
+    FelinePK pk;
+    pk.insert_vertex(0);
+    pk.insert_vertex(1);
+    pk.insert_edge(0, 1);
+    pk.insert_edge(0, 1);            // the very same edge again
+    CHECK(pk.reachable(0, 1));
+
+    pk.remove_edge(0, 1);            // ONE removal has to be enough
+    CHECK_FALSE(pk.reachable(0, 1));
+}
+
+TEST_CASE("FelinePK: a fold sums the counts of the edges it collapses") {
+    // 0 and 1 each link separately into component {3,4}, so there are two distinct
+    // E_DAG edges. Folding {0,1} into one component collapses BOTH onto a single E_DAG
+    // edge, whose backing count must therefore be 2. Were the counts overwritten instead
+    // of summed, the first removal below would wrongly drop the shared edge and lose the
+    // reachability the second link still provides.
+    FelinePK pk;
+    for (unsigned v = 0; v < 5; ++v) pk.insert_vertex(v);
+    pk.insert_edge(3, 4); pk.insert_edge(4, 3);   // component {3,4}
+    pk.insert_edge(0, 3);                         // link A
+    pk.insert_edge(1, 4);                         // link B, onto the SAME component
+    pk.insert_edge(0, 1); pk.insert_edge(1, 0);   // fold {0,1}: A and B now share an edge
+    CHECK(pk.reachable(0, 3));
+    CHECK(pk.reachable(1, 3));
+
+    pk.remove_edge(0, 3);            // link A gone; link B still joins the components
+    CHECK(pk.reachable(0, 4));
+    pk.remove_edge(1, 4);            // the last link is gone now
+    CHECK_FALSE(pk.reachable(0, 4));
+    CHECK(pk.reachable(0, 1));       // the folded component itself is untouched
+    CHECK(pk.reachable(3, 4));
+}
+
 TEST_CASE("FelinePK: removing an edge inside a component splits it") {
     FelinePK pk;
     for (unsigned v = 0; v < 3; ++v) pk.insert_vertex(v);
