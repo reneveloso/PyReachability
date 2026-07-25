@@ -252,13 +252,16 @@ def test_query_batch_agrees_with_query_through_updates(n, ops):
     assert list(batch) == loop
 
 
-def test_positive_cut_is_seeded_and_decays_without_going_stale():
-    """The cut answers reachable pairs outright, and updates only ever weaken it.
+def test_positive_cut_survives_a_forest_edge_removal_without_going_stale():
+    """Removing a forest edge cuts the claims through it and keeps the rest.
 
-    Soundness under decay is gated exhaustively in C++ (test_dyn_stress.cpp asserts every
-    claim against an independent oracle after every update). This covers the Python
-    surface: the cut is seeded by build, it shrinks as the graph changes, and the answers
-    stay correct throughout.
+    The claims that reached INTO the detached subtree must go — they were the ones the
+    removal falsified — while the claims INSIDE it, which the removal never touched, must
+    still be answered. The label count staying put is what separates this from simply
+    dropping the subtree: that would also give correct answers, just fewer of them.
+
+    Soundness is gated exhaustively in C++ (test_dyn_stress.cpp asserts every claim
+    against an independent oracle after every update); this covers the Python surface.
     """
     n = 8
     src = np.array([0, 1, 2, 3, 4, 5, 6], np.int32)
@@ -269,13 +272,20 @@ def test_positive_cut_is_seeded_and_decays_without_going_stale():
     assert idx.positive_cut_labelled() == n      # seeded over the whole chain
     assert idx.query(0, 7)                       # answered by the cut, no traversal
 
-    idx.remove_edge(3, 4)                        # a forest edge: everything below it goes
-    assert idx.positive_cut_labelled() < n
-    assert not idx.query(0, 7)                   # and the answer is still right
-    assert idx.query(0, 3)
-    assert idx.query(4, 7)
+    idx.remove_edge(3, 4)                        # a forest edge: 4..7 detach from 0..3
+    assert idx.positive_cut_labelled() == n      # nothing was thrown away
+    assert not idx.query(0, 7)                   # the claim through the cut edge is gone
+    assert not idx.query(3, 4)
+    assert idx.query(0, 3)                       # above the cut, untouched
+    assert idx.query(4, 7)                       # below it, still claimable
 
-    idx.relabel_positive_cut()                   # pay for a fresh labelling
+    idx.remove_edge(5, 6)                        # a second one, inside the detached part
+    assert idx.positive_cut_labelled() == n
+    assert not idx.query(4, 7)
+    assert idx.query(4, 5)
+    assert idx.query(6, 7)
+
+    idx.relabel_positive_cut()                   # a fresh labelling agrees
     assert idx.positive_cut_labelled() == n
     assert not idx.query(0, 7)
-    assert idx.query(4, 7)
+    assert idx.query(6, 7)

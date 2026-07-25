@@ -443,14 +443,17 @@ void FelinePK::remove_edge(vertex_t u, vertex_t v) {
         // multiplicity counter answers in O(1), with no scan of the digraph.
         if (!drop_mult(a, b)) {
             // Nothing backs the E_DAG edge any more, so it goes. If it is the one carrying
-            // b's place in the positive cut's forest, every claim below b loses its tree
-            // path and must be dropped — this is one of the only two events that can
-            // invalidate (P). The recorded parent is compared through find(), because a
-            // fold may have absorbed it into `a` since the labelling was built.
+            // b's place in the positive cut's forest, the claims reaching INTO b's subtree
+            // from above lose their tree path — this is one of the only two events that
+            // can invalidate (P). Sliding the subtree out of every ancestor's window kills
+            // exactly those, at the same cost as dropping it and without discarding the
+            // claims inside it, which the removal did not touch. The recorded parent is
+            // compared through find(), because a fold may have absorbed it into `a` since
+            // the labelling was built.
             vertex_t tp;
             if (pc_.tree_parent(b, tp)
                 && (tp == a || (r_.contains(tp) && r_.find(tp) == a))) {
-                pc_.invalidate_subtree(b);
+                pc_.detach_and_shift(b);
             }
             g_.dag_remove_edge(a, b);
         }
