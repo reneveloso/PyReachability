@@ -187,6 +187,10 @@ cdef extern from "reachability/optchaincover.hpp" namespace "reachability":
         size_t index_size_bytes()
         int num_chains()
 
+cdef extern from "reachability/dynamic/positive_cut.hpp" namespace "reachability::dynamic":
+    cdef cppclass PositiveCut:
+        size_t labelled_count()
+
 cdef extern from "reachability/dynamic/feline_pk.hpp" namespace "reachability::dynamic":
     ctypedef unsigned int vertex_t
     cdef cppclass FelinePK:
@@ -196,6 +200,8 @@ cdef extern from "reachability/dynamic/feline_pk.hpp" namespace "reachability::d
         void insert_edge(vertex_t, vertex_t) except +
         void remove_edge(vertex_t, vertex_t) except +
         cbool reachable(vertex_t, vertex_t) except +
+        void relabel_positive_cut() except +
+        const PositiveCut& positive_cut()
         size_t index_size_bytes()
 
 cdef extern from "reachability/dynamic/dagger.hpp" namespace "reachability::dynamic":

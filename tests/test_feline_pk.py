@@ -250,3 +250,32 @@ def test_query_batch_agrees_with_query_through_updates(n, ops):
     batch = idx.query_batch(np.array(pairs, dtype=np.int32))
     loop = [idx.query(a, b) for a, b in pairs]
     assert list(batch) == loop
+
+
+def test_positive_cut_is_seeded_and_decays_without_going_stale():
+    """The cut answers reachable pairs outright, and updates only ever weaken it.
+
+    Soundness under decay is gated exhaustively in C++ (test_dyn_stress.cpp asserts every
+    claim against an independent oracle after every update). This covers the Python
+    surface: the cut is seeded by build, it shrinks as the graph changes, and the answers
+    stay correct throughout.
+    """
+    n = 8
+    src = np.array([0, 1, 2, 3, 4, 5, 6], np.int32)
+    dst = np.array([1, 2, 3, 4, 5, 6, 7], np.int32)
+    idx = FelinePK()
+    idx.build(Graph.from_edges(src, dst, num_nodes=n))
+
+    assert idx.positive_cut_labelled() == n      # seeded over the whole chain
+    assert idx.query(0, 7)                       # answered by the cut, no traversal
+
+    idx.remove_edge(3, 4)                        # a forest edge: everything below it goes
+    assert idx.positive_cut_labelled() < n
+    assert not idx.query(0, 7)                   # and the answer is still right
+    assert idx.query(0, 3)
+    assert idx.query(4, 7)
+
+    idx.relabel_positive_cut()                   # pay for a fresh labelling
+    assert idx.positive_cut_labelled() == n
+    assert not idx.query(0, 7)
+    assert idx.query(4, 7)

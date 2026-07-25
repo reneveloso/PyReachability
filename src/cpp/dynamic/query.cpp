@@ -44,9 +44,11 @@ static inline bool dominates(const DynIndex& idx, vertex_t a, vertex_t b) {
     return idx.x(a) <= idx.x(b) && idx.y(a) <= idx.y(b);
 }
 
-bool dyn_reachable(const DynamicGraph& g, const DynIndex& idx, vertex_t a, vertex_t b) {
+bool dyn_reachable(const DynamicGraph& g, const DynIndex& idx, vertex_t a, vertex_t b,
+                   const PositiveCut* pc) {
     if (a == b) return true;
-    if (!dominates(idx, a, b)) return false; // negative-cut
+    if (!dominates(idx, a, b)) return false;          // negative cut (exact)
+    if (pc && pc->contains(a, b)) return true;        // positive cut (exact)
 
     // Iterative DFS over E_DAG, pruning any node that does not dominate b.
     thread_local std::vector<vertex_t> stk;
@@ -62,7 +64,8 @@ bool dyn_reachable(const DynamicGraph& g, const DynIndex& idx, vertex_t a, verte
         for (vertex_t w : g.dag_succ(node)) {
             if (w == b) return true;
             if (visited.seen(w)) continue;
-            if (!dominates(idx, w, b)) continue; // prune: w cannot reach b
+            if (!dominates(idx, w, b)) continue;      // prune: w cannot reach b
+            if (pc && pc->contains(w, b)) return true; // short-circuit: w reaches b by a tree path
             visited.mark(w);
             stk.push_back(w);
         }

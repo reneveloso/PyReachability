@@ -2,6 +2,7 @@
 
 #include "reachability/dynamic/graph.hpp"
 #include "reachability/dynamic/index.hpp"
+#include "reachability/dynamic/positive_cut.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -39,9 +40,17 @@ public:
     // requires the property. See the .cpp for what "estimated" means here.
     std::size_t index_size_bytes() const;
 
+    // (Re)build the exact positive cut over the current E_DAG, in O(|V_DAG| + |E_DAG|).
+    // Nothing calls this automatically after an update: the cut is maintained by DECAY —
+    // updates only ever drop labels — so a caller decides when paying for a fresh
+    // labelling is worth it. Seeding an index and then calling this once is the intended
+    // use; `positive_cut().labelled_count()` reports how much of it survives afterwards.
+    void relabel_positive_cut();
+
     const DynamicGraph& graph() const { return g_; }
     Representative& rep() { return r_; }
     const DynIndex& index() const { return idx_; }
+    const PositiveCut& positive_cut() const { return pc_; }
 
 private:
     // Packed (tail, head) key for mult_. Both are representatives, so uint32 each.
@@ -56,6 +65,7 @@ private:
     DynamicGraph g_;
     Representative r_;
     DynIndex idx_;
+    PositiveCut pc_;
 
     // How many DISTINCT E edges (u,v) currently satisfy r(u)==a and r(v)==b, for each
     // E_DAG edge (a,b). An E_DAG edge exists exactly while its count is positive, so

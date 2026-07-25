@@ -178,6 +178,10 @@ void FelinePK::insert_vertex(vertex_t v) {
 
 void FelinePK::remove_vertex(vertex_t v) {
     // Alg. 8: reverse of Alg. 7 (v must be isolated in E and its own representative).
+    // v is isolated, so any forest edge it once carried already lost its backing through
+    // remove_edge, which invalidated below it — erase_node only has to close the hole v
+    // leaves in the forest so later subtree walks still reach whatever hangs under it.
+    pc_.erase_node(v);
     idx_.remove(v);
     r_.erase(v);
     g_.dag_remove_vertex(v);
@@ -188,8 +192,10 @@ bool FelinePK::reachable(vertex_t u, vertex_t v) {
     if (!r_.contains(u) || !r_.contains(v)) return false;
     vertex_t a = r_.find(u), b = r_.find(v);
     if (a == b) return true; // same SCC
-    return dyn_reachable(g_, idx_, a, b);
+    return dyn_reachable(g_, idx_, a, b, &pc_);
 }
+
+void FelinePK::relabel_positive_cut() { pc_.label_all(g_); }
 
 void FelinePK::insert_edge(vertex_t u, vertex_t v) {
     // Endpoints are auto-created if absent, so edges are self-bootstrapping.
@@ -343,7 +349,21 @@ void FelinePK::split_component(vertex_t old_rep, vertex_t u, vertex_t v) {
     // Does u still reach v without leaving the component? If so, nothing changed.
     if (reachable_within(g_, C_set, u, v)) return;
 
-    // The component broke apart. Disconnect the old representative from the DAG.
+    // The component broke apart, so this is the second — and more dangerous — of the two
+    // events that can invalidate the positive cut's (P): a split REMOVES reachability.
+    // Every member is invalidated together with everything below it in the forest, and it
+    // has to be every member, not just old_rep. Two distinct hazards need that:
+    //   - a representative re-elected from a former member would otherwise resume with a
+    //     stale window, exactly as it resumes with its old X/Y coordinate;
+    //   - a claim between two nodes OUTSIDE the component breaks when its tree path ran
+    //     THROUGH a member — and that member need not be old_rep, so invalidating only
+    //     old_rep's subtree would leave the claim standing and wrong.
+    // Members that were absorbed by an earlier fold carry no label, so this loop is a
+    // handful of misses in the common case. It costs nothing asymptotically either way:
+    // collecting C above is already O(|V|).
+    for (vertex_t w : C) pc_.invalidate_subtree(w);
+
+    // Disconnect the old representative from the DAG.
     std::vector<std::pair<vertex_t, vertex_t>> to_remove;
     for (vertex_t s : g_.dag_succ(old_rep)) to_remove.push_back({old_rep, s});
     for (vertex_t p : g_.dag_pred(old_rep)) to_remove.push_back({p, old_rep});
@@ -395,6 +415,16 @@ void FelinePK::remove_edge(vertex_t u, vertex_t v) {
         // multiplicity counter answers in O(1), with no scan of the digraph.
         auto it = mult_.find(key(a, b));
         if (it != mult_.end() && --it->second <= 0) {
+            // The E_DAG edge is about to go. If it is the one carrying b's place in the
+            // positive cut's forest, every claim below b loses its tree path and must be
+            // dropped — this is one of the only two events that can invalidate (P).
+            // The recorded parent is compared through find(), because a fold may have
+            // absorbed it into `a` since the labelling was built.
+            vertex_t tp;
+            if (pc_.tree_parent(b, tp)
+                && (tp == a || (r_.contains(tp) && r_.find(tp) == a))) {
+                pc_.invalidate_subtree(b);
+            }
             g_.dag_remove_edge(a, b);
             mult_.erase(it);
         }
