@@ -27,12 +27,22 @@ static inline int64_t coord(const DynIndex& idx, Coord c, vertex_t r) {
 //     on `c` is < hi. DFS from `start` = b, recursing into a successor s only if
 //     coord(s) < hi.
 // Explicit stack, no recursion; visited set dedupes.
-static std::vector<vertex_t> collect_in_band(const DynamicGraph& g, const DynIndex& idx,
-                                             Coord c, vertex_t start, int64_t lo,
-                                             int64_t hi, bool follow_pred) {
-    std::unordered_set<vertex_t> visited;
-    std::vector<vertex_t> out;
-    std::vector<vertex_t> stk;
+//
+// `out` is an out-parameter, and the visited/stack scratch is reused between calls, so a
+// reorder does not allocate: this runs twice per violated axis on every edge insertion,
+// and constructing a hash set each time cost more than the traversals themselves on the
+// short bands that dominate. Reuse is safe because the traversal never nests — it
+// returns before its caller touches the buffers again — and thread_local keeps
+// concurrent FelinePK instances from sharing them.
+static void collect_in_band(const DynamicGraph& g, const DynIndex& idx,
+                            Coord c, vertex_t start, int64_t lo,
+                            int64_t hi, bool follow_pred, std::vector<vertex_t>& out) {
+    thread_local std::unordered_set<vertex_t> visited;
+    thread_local std::vector<vertex_t> stk;
+    visited.clear();
+    stk.clear();
+    out.clear();
+
     visited.insert(start);
     stk.push_back(start);
     while (!stk.empty()) {
@@ -46,7 +56,6 @@ static std::vector<vertex_t> collect_in_band(const DynamicGraph& g, const DynInd
                 if (coord(idx, c, s) < hi && visited.insert(s).second) stk.push_back(s);
         }
     }
-    return out;
 }
 
 // Structured merge rank on coordinate `c`: every Sig_B vertex ranks below every Sig_F
@@ -118,11 +127,15 @@ static std::vector<uint32_t> identity_rank(const DynIndex& idx, Coord c,
 // keeps every δ within the classical bounded ancestor/descendant band per axis.
 static void reorder_axis(DynamicGraph& g, DynIndex& idx, Coord c, vertex_t a, vertex_t b) {
     int64_t lo = coord(idx, c, b), hi = coord(idx, c, a);
-    std::vector<vertex_t> sig_b = collect_in_band(g, idx, c, a, lo, hi, /*follow_pred=*/true);
-    std::vector<vertex_t> sig_f = collect_in_band(g, idx, c, b, lo, hi, /*follow_pred=*/false);
+    // Distinct buffers: the second traversal must not clobber the first one's result.
+    thread_local std::vector<vertex_t> sig_b, sig_f, delta;
+    thread_local std::unordered_set<vertex_t> sigB_membership;
+    collect_in_band(g, idx, c, a, lo, hi, /*follow_pred=*/true, sig_b);
+    collect_in_band(g, idx, c, b, lo, hi, /*follow_pred=*/false, sig_f);
 
-    std::unordered_set<vertex_t> sigB_membership(sig_b.begin(), sig_b.end());
-    std::vector<vertex_t> delta = sig_b;
+    sigB_membership.clear();
+    sigB_membership.insert(sig_b.begin(), sig_b.end());
+    delta = sig_b;
     for (vertex_t w : sig_f)
         if (!sigB_membership.count(w)) delta.push_back(w); // dedupe: keep as Sig_B if overlap
 
