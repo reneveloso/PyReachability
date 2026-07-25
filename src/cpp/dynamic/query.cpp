@@ -1,43 +1,12 @@
 #include "reachability/dynamic/query.hpp"
 
 #include <algorithm>
-#include <cstdint>
-#include <unordered_map>
+#include "reachability/dynamic/stamp_set.hpp"
 
 namespace reachability::dynamic {
 
-namespace {
-
-// Reusable per-thread membership set for the traversals below.
-//
-// Both routines sit on hot paths — dyn_reachable runs once per query, reduced_rectangle
-// once per edge insertion — and each used to construct its own hash containers per call,
-// so a short traversal paid several allocations before it looked at a single edge. The
-// containers now live across calls.
-//
-// Membership is a generation stamp rather than clear(): clearing an unordered_set is
-// O(bucket_count), so one traversal over a large region would leave a big bucket array
-// behind and tax every later small call. Bumping a counter is O(1) and leaves the
-// buckets sized for the workload.
-//
-// Reuse is safe because none of these traversals nests inside another: each runs to
-// completion before its caller does anything else, and thread_local keeps concurrent
-// FelinePK instances on different threads from sharing a buffer.
-struct StampSet {
-    std::unordered_map<vertex_t, uint32_t> at;
-    uint32_t gen = 0;
-
-    void reset() {
-        if (++gen == 0) { at.clear(); gen = 1; }  // wrapped: stale stamps would alias gen 0
-    }
-    bool seen(vertex_t v) const {
-        auto it = at.find(v);
-        return it != at.end() && it->second == gen;
-    }
-    void mark(vertex_t v) { at[v] = gen; }
-};
-
-} // namespace
+// The traversal scratch lives in stamp_set.hpp; see there for why membership is a
+// generation stamp and not a cleared container.
 
 // True iff a dominates b in the 2D plane (necessary condition for a ->* b).
 static inline bool dominates(const DynIndex& idx, vertex_t a, vertex_t b) {
