@@ -440,7 +440,7 @@ std::size_t FelinePK::index_size_bytes() const {
     // ReachabilityIndex requires the property and the benchmark harness reads it.
     const std::size_t mult_bytes =
         mult_.size() * (sizeof(uint64_t) + sizeof(int)) + mult_.bucket_count() * sizeof(void*);
-    return idx_.size_bytes() + r_.size_bytes() + mult_bytes;
+    return idx_.size_bytes() + r_.size_bytes() + mult_bytes + pc_.size_bytes();
 }
 
 } // namespace reachability::dynamic

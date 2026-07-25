@@ -34,10 +34,11 @@ public:
     // their representatives; same representative means reachable (one SCC).
     bool reachable(vertex_t u, vertex_t v);
 
-    // Estimated resident size of the index structures (DynIndex's coordinate maps,
-    // Representative's parent/rank maps, and the E_DAG multiplicity map). Not part of the
-    // reference implementation — the reference had no such method — but ReachabilityIndex
-    // requires the property. See the .cpp for what "estimated" means here.
+    // Estimated resident size of the index structures: DynIndex's coordinate maps,
+    // Representative's parent/rank maps, the E_DAG multiplicity map, and the positive
+    // cut's forest. Not part of the reference implementation — the reference had no such
+    // method — but ReachabilityIndex requires the property. See the .cpp for what
+    // "estimated" means here.
     std::size_t index_size_bytes() const;
 
     // (Re)build the exact positive cut over the current E_DAG, in O(|V_DAG| + |E_DAG|).
