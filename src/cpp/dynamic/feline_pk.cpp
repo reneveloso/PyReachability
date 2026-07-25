@@ -2,7 +2,6 @@
 
 #include "reachability/dynamic/query.hpp"
 #include "reachability/dynamic/scc.hpp"
-#include "reachability/dynamic/stamp_set.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -38,23 +37,22 @@ static inline int64_t coord(const DynIndex& idx, Coord c, vertex_t r) {
 static void collect_in_band(const DynamicGraph& g, const DynIndex& idx,
                             Coord c, vertex_t start, int64_t lo,
                             int64_t hi, bool follow_pred, std::vector<vertex_t>& out) {
-    thread_local StampSet visited;
+    std::unordered_set<vertex_t> visited;   // per call: see the note above
     thread_local std::vector<vertex_t> stk;
-    visited.reset();
     stk.clear();
     out.clear();
 
-    visited.mark(start);
+    visited.insert(start);
     stk.push_back(start);
     while (!stk.empty()) {
         vertex_t w = stk.back(); stk.pop_back();
         out.push_back(w);
         if (follow_pred) {
             for (vertex_t p : g.dag_pred(w))
-                if (coord(idx, c, p) > lo && visited.mark_new(p)) stk.push_back(p);
+                if (coord(idx, c, p) > lo && visited.insert(p).second) stk.push_back(p);
         } else {
             for (vertex_t s : g.dag_succ(w))
-                if (coord(idx, c, s) < hi && visited.mark_new(s)) stk.push_back(s);
+                if (coord(idx, c, s) < hi && visited.insert(s).second) stk.push_back(s);
         }
     }
 }
@@ -70,12 +68,12 @@ static void collect_in_band(const DynamicGraph& g, const DynIndex& idx,
 // inverted, and symmetrically for δ_out -> outside edges.
 static std::vector<uint32_t> merge_rank(const DynIndex& idx, Coord c,
                                         const std::vector<vertex_t>& delta,
-                                        const StampSet& sigB) {
+                                        const std::unordered_set<vertex_t>& sigB) {
     std::vector<uint32_t> order(delta.size());
     for (uint32_t i = 0; i < delta.size(); ++i) order[i] = i;
     std::sort(order.begin(), order.end(), [&](uint32_t p, uint32_t q) {
-        bool fp = !sigB.seen(delta[p]); // false (0) = Sig_B, true (1) = Sig_F
-        bool fq = !sigB.seen(delta[q]);
+        bool fp = !sigB.count(delta[p]); // false (0) = Sig_B, true (1) = Sig_F
+        bool fq = !sigB.count(delta[q]);
         if (fp != fq) return fp < fq;
         return coord(idx, c, delta[p]) < coord(idx, c, delta[q]);
     });
@@ -130,15 +128,14 @@ static void reorder_axis(DynamicGraph& g, DynIndex& idx, Coord c, vertex_t a, ve
     int64_t lo = coord(idx, c, b), hi = coord(idx, c, a);
     // Distinct buffers: the second traversal must not clobber the first one's result.
     thread_local std::vector<vertex_t> sig_b, sig_f, delta;
-    thread_local StampSet sigB_membership;
+    std::unordered_set<vertex_t> sigB_membership;   // per call
     collect_in_band(g, idx, c, a, lo, hi, /*follow_pred=*/true, sig_b);
     collect_in_band(g, idx, c, b, lo, hi, /*follow_pred=*/false, sig_f);
 
-    sigB_membership.reset();
-    for (vertex_t w : sig_b) sigB_membership.mark(w);
+    sigB_membership.insert(sig_b.begin(), sig_b.end());
     delta = sig_b;
     for (vertex_t w : sig_f)
-        if (!sigB_membership.seen(w)) delta.push_back(w); // dedupe: keep as Sig_B if overlap
+        if (!sigB_membership.count(w)) delta.push_back(w); // dedupe: keep as Sig_B if overlap
 
     XYOrdering sub;
     if (c == Coord::X) {
