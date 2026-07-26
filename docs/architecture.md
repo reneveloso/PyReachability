@@ -303,16 +303,29 @@ Only two events can falsify a claim, and the first non-obvious result is how few
 - **Inserting an edge is free, with or without a fold.** Both only *add* reachability, so no
   existing claim can turn false; and since no coordinate moves, no new claim appears either.
   Folds are the common structural event, so this matters a great deal.
-- **Removing an edge is free** unless it drops the last `E` edge backing a forest edge.
+- **Removing an edge is free** unless it drops the last `E` edge backing a forest edge —
+  and even then the subtree below is not thrown away. It is **slid**, by one constant, into
+  a coordinate range past every number in use: the claims reaching into it from above die,
+  which is exactly what the lost edge falsified, while the claims inside it survive, since
+  a constant offset preserves nesting and the forest edges below were never touched. No
+  claim ever pointed the other way, because a subtree is closed under descendants. Same
+  O(|subtree|) walk as discarding it, and it is what removes the decay below.
 - **Splitting a component** is the dangerous mirror, and invalidating only its members is
   **not enough**: a claim between two nodes *outside* it breaks when its tree path ran
   *through* a member. Every member's subtree goes. (Mutation-tested — the members-only
   version does produce a wrong TRUE.)
 
 Measured on TRUE answers: 0.92→0.42µs, 2.66→0.43µs, 11.11→0.77µs across the three graphs.
-Decay depends sharply on structure: `human` has 39.6k edges over 38.8k vertices — nearly a
-tree, so almost every edge is a forest edge with one backing edge — and 1,000 removals leave
-24% of the labels. The citation graph, at degree 4.4, kept **100%** across the same op mix.
+
+Decay was the open question, and sliding the subtree closed it. While a removal discarded
+the subtree, the rate depended sharply on structure — `human` has 39.6k edges over 38.8k
+vertices, nearly a tree, so almost every edge is a forest edge carrying its own subtree, and
+1,000 removals left **24%** of the labels (14,000 left 0.8%), while the citation graph at
+degree 4.4 barely shed any. Sliding instead of discarding removes the dependence entirely:
+**14,000 removals now leave 100%** on both graphs. That is why no rebuild policy was built —
+the amortised relabelling the design listed as the obvious next step turned out to have
+nothing left to amortise. `relabel_positive_cut()` remains, for a caller who wants a forest
+that reflects the graph's current shape rather than its history.
 
 **Design note: scratch buffers on the traversal paths.** These traversals run once or twice
 per operation and usually touch a handful of vertices, which makes them look like obvious

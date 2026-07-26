@@ -4,7 +4,7 @@
 
 namespace reachability::dynamic {
 
-void PositiveCut::clear() { node_.clear(); }
+void PositiveCut::clear() { node_.clear(); next_free_ = 0; }
 
 bool PositiveCut::contains(vertex_t u, vertex_t v) const {
     auto iu = node_.find(u);
@@ -45,6 +45,30 @@ void PositiveCut::invalidate_subtree(vertex_t r) {
         for (vertex_t c : iw->second.children) stk.push_back(c);
         node_.erase(iw);
     }
+}
+
+void PositiveCut::detach_and_shift(vertex_t r) {
+    auto it = node_.find(r);
+    if (it == node_.end()) return;
+    detach_from_parent(r);
+    it->second.has_parent = false;
+
+    // r's own window spans its whole subtree — a DFS enters r before every descendant and
+    // leaves it after all of them — so one look at r gives the range to move.
+    const int64_t delta = next_free_ - it->second.middle;
+    const int64_t new_top = it->second.post + delta;
+
+    std::vector<vertex_t> stk{r};
+    while (!stk.empty()) {
+        vertex_t w = stk.back();
+        stk.pop_back();
+        auto iw = node_.find(w);
+        if (iw == node_.end()) continue;
+        iw->second.middle += delta;
+        iw->second.post += delta;
+        for (vertex_t c : iw->second.children) stk.push_back(c);
+    }
+    next_free_ = new_top + 1;
 }
 
 void PositiveCut::erase_node(vertex_t r) {
@@ -136,6 +160,7 @@ void PositiveCut::label_all(const DynamicGraph& g) {
 
     for (vertex_t r : roots) run_from(r);
     for (vertex_t v : all) run_from(v);
+    next_free_ = counter + 1;
 }
 
 std::size_t PositiveCut::size_bytes() const {
