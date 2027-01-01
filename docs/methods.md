@@ -139,7 +139,7 @@ below come from elsewhere; each declares its provenance, and none is counted in
 the Table 1 coverage claim above.
 
 - ✅ **Feline-PK** (dynamic, I&D + vertex ops) — the incremental Feline of the
-  author's PhD thesis (Algs. 6–10, §4.1): R. R. Veloso, *Feline: um
+  author's PhD thesis (Algs. 6–10, §§4.1–4.2): R. R. Veloso, *Feline: um
   método de indexação para consultas de alcançabilidade em grandes grafos estáticos e
   dinâmicos*, UFMG, 2015. It extends FELINE (Veloso, Cerf,
   Meira Jr., Zaki, EDBT 2014) by maintaining the X/Y dominance drawing under
