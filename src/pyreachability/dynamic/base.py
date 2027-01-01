@@ -25,6 +25,12 @@ class DynamicReachabilityIndex(ReachabilityIndex):
     Incremental/FullyDynamic class hierarchy — the published methods do not form
     that lattice (U2-hop has vertex deletion but only acyclic edge insertion;
     DBL is insertion-only), so a hierarchy would have to lie about some of them.
+
+    Updates are total: each one leaves the index right whatever the graph looks like.
+    Inserting what already exists and removing what does not are no-ops, inserting an edge
+    creates its missing endpoints, and removing a vertex removes its edges too. ``build``
+    starts over from the given graph. ``tests/test_dynamic_updates.py`` holds every
+    registered dynamic method to this.
     """
 
     supports: frozenset = frozenset()

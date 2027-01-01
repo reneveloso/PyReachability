@@ -5,7 +5,8 @@ import numpy as np
 import gzip
 import array as _pyarray
 from libcpp.vector cimport vector
-from ._core cimport CSRGraph, vid_t, bfs_reaches, Condensation, scc_condense, Grail, Feline, PLL, TC, TreeCover, BFL, ChainCover, PReaCH, TwoHop, TFLabel, TOL, HL, OReach, ThreeHop, PathHop, Ferrari, DualLabeling, TreeSSPI, GRIPP, PathTree, IP, OptimalChainCover, FelinePK, vertex_t
+from libcpp.utility cimport pair
+from ._core cimport CSRGraph, vid_t, bfs_reaches, Condensation, scc_condense, Grail, Feline, PLL, TC, TreeCover, BFL, ChainCover, PReaCH, TwoHop, TFLabel, TOL, HL, OReach, ThreeHop, PathHop, Ferrari, DualLabeling, TreeSSPI, GRIPP, PathTree, IP, OptimalChainCover, FelinePK, PositiveCut, vertex_t, Dagger
 
 cnp.import_array()
 
@@ -1631,6 +1632,11 @@ cdef class _FelinePKCore:
         cdef vid_t u
         cdef const vid_t* it
         cdef const vid_t* end
+        # Start from an empty index, so that building again replaces the previous graph.
+        cdef FelinePK* fresh = new FelinePK()
+        del self._pk
+        self._pk = fresh
+        self._built = False
         for u in range(n):
             self._pk.insert_vertex(<vertex_t>u)
         for u in range(n):
@@ -1639,6 +1645,11 @@ cdef class _FelinePKCore:
             while it != end:
                 self._pk.insert_edge(<vertex_t>u, <vertex_t>it[0])
                 it += 1
+        # Seed the exact positive cut once, over the graph as just built. It is never
+        # rebuilt automatically afterwards: updates only ever drop labels, so the cut
+        # decays rather than going stale. Call relabel_positive_cut() to pay for a fresh
+        # one when the decay has cost more than the relabelling would.
+        self._pk.relabel_positive_cut()
         self._built = True
 
     def _check(self, int v):
@@ -1688,7 +1699,120 @@ cdef class _FelinePKCore:
             ov[i] = 1 if pk.reachable(<vertex_t>pv[i, 0], <vertex_t>pv[i, 1]) else 0
         return out.view(np.bool_)
 
+    def relabel_positive_cut(self):
+        if not self._built:
+            raise RuntimeError("index not built")
+        self._pk.relabel_positive_cut()
+
+    def positive_cut_labelled(self):
+        if not self._built:
+            raise RuntimeError("index not built")
+        return self._pk.positive_cut().labelled_count()
+
     def index_size_bytes(self):
         if not self._built:
             raise RuntimeError("index not built")
         return self._pk.index_size_bytes()
+
+
+cdef class _DaggerCore:
+    """Cython core for DAGGER (Yildirim, Chaoji, Zaki), the k-dim relaxed-interval
+    dynamic reachability index.
+
+    Unlike every static core above -- but LIKE ``_FelinePKCore`` -- ``build`` does
+    NOT call ``scc_condense``: ``Dagger::build`` does its own initial Tarjan
+    condensation plus label assignment. Unlike ``_FelinePKCore`` (which seeds by
+    inserting vertex-by-vertex, then edge-by-edge), ``Dagger::build`` takes the
+    full vertex list and edge list at once, so this collects both CSR-derived
+    lists into C++ vectors first and calls ``build`` exactly once.
+    """
+    cdef Dagger* _dag
+    cdef int _d
+    cdef unsigned int _seed
+    cdef bint _built
+
+    def __cinit__(self, int d, int seed):
+        self._d = d
+        self._seed = <unsigned int>seed
+        self._dag = new Dagger(d, <unsigned int>seed)
+        self._built = False
+
+    def __dealloc__(self):
+        if self._dag != NULL:
+            del self._dag
+
+    def build(self, Graph graph):
+        cdef vid_t n = graph._g.num_nodes()
+        cdef vid_t u
+        cdef const vid_t* it
+        cdef const vid_t* end
+        cdef vector[vertex_t] vertices
+        cdef vector[pair[vertex_t, vertex_t]] edges
+        vertices.reserve(n)
+        for u in range(n):
+            vertices.push_back(<vertex_t>u)
+        for u in range(n):
+            it = graph._g.out_begin(u)
+            end = graph._g.out_end(u)
+            while it != end:
+                edges.push_back(pair[vertex_t, vertex_t](<vertex_t>u, <vertex_t>it[0]))
+                it += 1
+        # Start from an empty index, so that building again replaces the previous graph.
+        cdef Dagger* fresh = new Dagger(self._d, self._seed)
+        del self._dag
+        self._dag = fresh
+        self._built = False
+        self._dag.build(vertices, edges)
+        self._built = True
+
+    def _check(self, int v):
+        if not self._built:
+            raise RuntimeError("index not built")
+        if v < 0:
+            raise IndexError("vertex id out of range")
+
+    def insert_vertex(self, int v):
+        self._check(v)
+        self._dag.insert_vertex(<vertex_t>v)
+
+    def remove_vertex(self, int v):
+        self._check(v)
+        self._dag.remove_vertex(<vertex_t>v)
+
+    def insert_edge(self, int u, int v):
+        self._check(u); self._check(v)
+        self._dag.insert_edge(<vertex_t>u, <vertex_t>v)
+
+    def remove_edge(self, int u, int v):
+        self._check(u); self._check(v)
+        self._dag.remove_edge(<vertex_t>u, <vertex_t>v)
+
+    def query(self, int u, int v):
+        self._check(u); self._check(v)
+        return self._dag.reachable(<vertex_t>u, <vertex_t>v)
+
+    def query_batch(self, pairs):
+        if not self._built:
+            raise RuntimeError("index not built")
+        cdef cnp.ndarray[cnp.int32_t, ndim=2, mode="c"] p = \
+            np.ascontiguousarray(pairs, dtype=np.int32).reshape(-1, 2)
+        cdef Py_ssize_t m = p.shape[0], i
+        cdef cnp.ndarray[cnp.uint8_t, ndim=1] out = np.empty(m, dtype=np.uint8)
+        if m and int(p.min()) < 0:
+            raise IndexError("vertex id out of range")
+        cdef cnp.int32_t[:, ::1] pv = p
+        cdef cnp.uint8_t[::1] ov = out
+        cdef Dagger* dag = self._dag
+        # No `with nogil:` here, unlike every static core's query_batch — and this is not an
+        # oversight to tidy up. Those are safe because their queries are pure reads.
+        # Dagger::reachable MUTATES: it resolves both endpoints through Representative::find,
+        # which path-compresses and writes parent_. It is non-const for that reason. Releasing
+        # the GIL around it would be a real data race, not a speed-up.
+        for i in range(m):
+            ov[i] = 1 if dag.reachable(<vertex_t>pv[i, 0], <vertex_t>pv[i, 1]) else 0
+        return out.view(np.bool_)
+
+    def index_size_bytes(self):
+        if not self._built:
+            raise RuntimeError("index not built")
+        return self._dag.index_size_bytes()

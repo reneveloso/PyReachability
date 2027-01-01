@@ -24,7 +24,10 @@ public:
     // --- associated DAG E_DAG (keys are representatives) ---
     void dag_add_vertex(vertex_t a);
     void dag_remove_vertex(vertex_t a);
-    void dag_add_edge(vertex_t a, vertex_t b);
+    // Returns true if the edge was created, false if it was already present. Callers that
+    // count how many E edges back an E_DAG edge need that distinction and would otherwise
+    // pay a second lookup to recover it.
+    bool dag_add_edge(vertex_t a, vertex_t b);
     void dag_remove_edge(vertex_t a, vertex_t b);
     const VertexSet& dag_succ(vertex_t a) const;
     const VertexSet& dag_pred(vertex_t a) const;

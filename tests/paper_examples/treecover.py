@@ -1,24 +1,33 @@
 # =============================================================================
-# HOW TO FILL IN (student) — Tree Cover (Agrawal)
-# Paper: docs/agrawal.pdf — open at: page 3, "Figure 3.3" (two different tree-covers for the same graph).
-#  1. edges: transcribe the graph of Figure 3.3.
-#  2. num_nodes: highest id + 1 (map letters -> integers if needed; note it).
-#  3. queries: pairs the text uses when explaining interval compression.
-#  (labels=None for now: an "intervals" comparator does not exist yet — see README.)
-#  Validate:  pytest tests/paper_examples/test_runner.py -k treecover -v
-#  If it fails with "transcription error", the error is in YOUR transcription
-#  (graph or labels), not in the library — re-check the figure.
-#  Portuguese guide: README_pt.md in this folder.
+# Tree Cover (Agrawal et al.)
+# Paper: docs/agrawal.pdf — page 3 (numbered 255), "Figure 3.2".
+# (Figure 3.3, on the same page, is a parametric family a0..a(2n), not a concrete graph.)
+#
+# Solid arrows are tree arcs, dashed ones non-tree arcs; both are edges of the graph.
+# The five dashed arcs are also named in the text: (d,b), (d,e), (d,g), (d,h), (a,g).
+# Independent check: the printed intervals. u reaches v iff v's postorder number lies in
+# one of u's intervals.
+# Vertex mapping: a=0, b=1, c=2, d=3, e=4, f=5, g=6, h=7
 # =============================================================================
 from _schema import PaperExample
+
+V = "abcdefgh"
+INTERVALS = {"a": [(1, 8)], "b": [(1, 4)], "c": [(5, 5)], "d": [(6, 7), (1, 4)],
+             "e": [(1, 3)], "f": [(6, 6)], "g": [(1, 1)], "h": [(2, 2)]}
+POST = {v: iv[0][1] for v, iv in INTERVALS.items()}   # tree interval [i, j]: j = postorder
 
 EXAMPLE = PaperExample(
     method="treecover",
     source="Agrawal, Borgida, Jagadish, SIGMOD 1989 — Efficient Management of Transitive Relationships",
-    figure="Figure 3.3, p. 3",
+    figure="Figure 3.2, p. 255",
     doi="10.1145/67544.66950",
-    num_nodes=None,                       # <- STUDENT
-    edges=[],                             # <- STUDENT (verbatim from the figure)
-    queries=[],                           # <- STUDENT (pairs highlighted in the text)
-    labels=None,
+    num_nodes=8,
+    edges=[(V.index(u), V.index(v)) for u, v in
+           ["ab", "ac", "ad", "be", "df", "eg", "eh",       # tree arcs
+            "ag", "db", "de", "dg", "dh"]],                 # non-tree arcs
+    queries=[
+        (3, 7, True),    # "node d can reach h"
+        (3, 0, False),   # "d cannot reach a"
+    ] + [(i, j, any(lo <= POST[v] <= hi for lo, hi in INTERVALS[u]))
+         for i, u in enumerate(V) for j, v in enumerate(V) if u != v],
 )

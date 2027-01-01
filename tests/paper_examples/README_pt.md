@@ -13,8 +13,11 @@ valida que a implementação da biblioteca reproduz tudo isso, em três camadas:
 | 2 — Consultas destacadas | os pares específicos que o texto do artigo discute | se houver `queries` |
 | 3 — Rótulos impressos | o índice construído bate com a figura de rótulos | se houver `labels` |
 
-O exemplo de referência preenchido é o [`hl.py`](hl.py) — leia-o uma vez antes
-de preencher seu primeiro stub.
+Todos os stubs estão preenchidos. O [`treecover.py`](treecover.py) é uma boa primeira leitura;
+o [`hl.py`](hl.py) é o que usa a Camada 3. O `test_printed_indexes.py` complementa o runner:
+reconstrói, a partir das arestas transcritas, conteúdos de índice que os artigos imprimem
+(rótulos por permutação, níveis, tabelas de instâncias, coordenadas) e roda todos os métodos
+do catálogo, inclusive os dinâmicos, em cada grafo.
 
 ## Início rápido
 
@@ -29,7 +32,7 @@ pytest tests/paper_examples/test_runner.py -k treecover -v
 Um stub **não preenchido** reporta (saída real):
 
 ```
-SKIPPED [1] tests/paper_examples/test_runner.py:44: stub 'treecover' not
+SKIPPED [1] tests/paper_examples/test_runner.py:44: stub '<metodo>' not
 filled yet (edges empty) — see README.md in this folder
 ```
 
@@ -47,7 +50,7 @@ from _schema import PaperExample, LabelCheck   # LabelCheck só se usar a Camada
 EXAMPLE = PaperExample(
     method="treecover",          # a chave no catálogo — catalog.methods() lista todas
     source="Agrawal, Borgida, Jagadish, SIGMOD 1989 — ...",   # citação legível
-    figure="Figure 3.3, p. 3",   # exatamente qual figura você transcreveu
+    figure="Figure 3.2, p. 255", # exatamente qual figura você transcreveu
     doi="10.1145/67544.66950",
     num_nodes=5,                 # maior id de vértice + 1
     edges=[(0, 1), (0, 2)],      # as arestas da figura, verbatim, como (u, v) = u -> v
@@ -85,7 +88,14 @@ mas e não alcança a"*, isso vira:
     queries=[(0, 4, True), (4, 0, False)],
 ```
 
-**4. Rode:**
+**4. Deixe o artigo conferir a sua leitura.** A Camada 1 deriva a verdade das arestas que você
+digitou, então sozinha ela não percebe uma seta mal lida. O que o artigo imprime sobre o
+índice percebe: decodifique-o em `queries` (veja os intervalos no `treecover.py` ou a tabela
+de rótulos no `twohop.py`), ponha em `reach` uma matriz de fecho impressa (`pathhop.py`), ou
+reconstrua o índice impresso em `test_printed_indexes.py`. Se o artigo se contradiz, registre
+no cabeçalho como `PAPER SLIP` e na tabela de `docs/fidelity.md`.
+
+**5. Rode:**
 
 ```bash
 pytest tests/paper_examples/test_runner.py -k <metodo> -v
@@ -172,21 +182,23 @@ Para adicionar um:
 
 1. Consiga o PDF do artigo e localize a figura de running example (em geral
    "Figure 1/2 … example").
-2. Copie qualquer stub não preenchido (ex.: `treecover.py`) e renomeie para
+2. Copie um stub preenchido (ex.: `treecover.py`) e renomeie para
    `<chave-do-catalogo>.py` — o runner descobre qualquer `*.py` novo
    automaticamente (nomes começando com `_`, `test_` ou `conftest` são
    excluídos).
 3. Atualize `method`, `source`, `figure`, `doi` e o cabeçalho de instruções.
-4. Preencha seguindo os passos acima; sem preencher ele só dá SKIP, então
-   commitar um stub só com proveniência é ok.
+4. Preencha seguindo os passos acima. Um stub com `edges` vazio só dá SKIP, o que também
+   esconde os outros erros dele (uma chave `method` errada passou despercebida assim);
+   prefira commitá-lo preenchido. Um método pode ter vários arquivos: `feline_fig4.py`.
 
 Checklist antes de commitar um stub preenchido:
 
 - [ ] direção de todas as setas conferida duas vezes;
 - [ ] mapeamento letra→inteiro (se houver) anotado em comentário;
 - [ ] `pytest ... -k <metodo> -v` passando;
-- [ ] arestas de leitura difícil sinalizadas em comentário para revisão humana
-      (veja o bloco `CAUTION` no `hl.py` como modelo).
+- [ ] ao menos um fato impresso, não derivado das suas arestas, confere o grafo;
+- [ ] arestas que nenhum fato impresso sustenta sinalizadas em comentário
+      (veja o `feline.py`).
 
 ## Adicionando um novo kind de rótulo (comparadores)
 
@@ -205,7 +217,7 @@ seguem validando o método).
   é a tese (144 pp.) — use o paper.
 - `docs/scarab.pdf` (SCARAB, SIGMOD 2012) é referência de apoio do HL
   (backbone FastCover), não tem stub próprio.
-- No `docs/ferrari.pdf` as legendas das figuras são extraídas na p. 10 desta
-  versão do PDF; as figuras em si aparecem antes.
+- O `docs/ferrari.pdf` (ICDE 2013) não tem grafo de exemplo: as figuras são gráficos de
+  benchmark. O exemplo vem do relatório técnico, arXiv:1211.3375.
 - Dica para figuras densas: renderize em alta resolução e leia por quadrantes,
   ex.: `pdftoppm -f 5 -l 5 -r 600 -png docs/DL.pdf /tmp/fig`.

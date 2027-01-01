@@ -71,6 +71,25 @@ class FelinePK(DynamicReachabilityIndex):
             raise RuntimeError("index not built")
         return self._core.query_batch(pairs)
 
+    def relabel_positive_cut(self) -> None:
+        """Rebuild the exact positive cut over the graph's current shape.
+
+        ``build`` seeds it once. Updates never repair it — they only drop labels whose
+        claims an update could have falsified — so the cut weakens as the graph evolves
+        and answers fewer queries outright, never a wrong one. Call this to pay
+        O(|V|+|E|) for a fresh labelling when the decay has cost more than the
+        relabelling would; :meth:`positive_cut_labelled` is how you tell.
+        """
+        self._core.relabel_positive_cut()
+
+    def positive_cut_labelled(self) -> int:
+        """How many representatives still carry a positive-cut label.
+
+        Compare against the number of representatives to see how far the cut has decayed
+        since the last :meth:`relabel_positive_cut`.
+        """
+        return self._core.positive_cut_labelled()
+
     @property
     def index_size_bytes(self) -> int:
         """Estimated resident size of the maintained index, in bytes.

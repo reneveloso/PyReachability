@@ -113,6 +113,45 @@ TEST_CASE("FelinePK: a parallel edge keeps the DAG edge alive") {
     CHECK(pk.reachable(2, 3));
 }
 
+TEST_CASE("FelinePK: re-inserting an existing edge does not leak multiplicity") {
+    // E is a simple digraph, so inserting an edge that is already there is a no-op — and
+    // must stay one all the way down to the E_DAG edge's backing count. If the second
+    // insert also bumped that count, a single remove_edge could never drain it and the
+    // E_DAG edge would outlive the only E edge that ever justified it.
+    FelinePK pk;
+    pk.insert_vertex(0);
+    pk.insert_vertex(1);
+    pk.insert_edge(0, 1);
+    pk.insert_edge(0, 1);            // the very same edge again
+    CHECK(pk.reachable(0, 1));
+
+    pk.remove_edge(0, 1);            // ONE removal has to be enough
+    CHECK_FALSE(pk.reachable(0, 1));
+}
+
+TEST_CASE("FelinePK: a fold sums the counts of the edges it collapses") {
+    // 0 and 1 each link separately into component {3,4}, so there are two distinct
+    // E_DAG edges. Folding {0,1} into one component collapses BOTH onto a single E_DAG
+    // edge, whose backing count must therefore be 2. Were the counts overwritten instead
+    // of summed, the first removal below would wrongly drop the shared edge and lose the
+    // reachability the second link still provides.
+    FelinePK pk;
+    for (unsigned v = 0; v < 5; ++v) pk.insert_vertex(v);
+    pk.insert_edge(3, 4); pk.insert_edge(4, 3);   // component {3,4}
+    pk.insert_edge(0, 3);                         // link A
+    pk.insert_edge(1, 4);                         // link B, onto the SAME component
+    pk.insert_edge(0, 1); pk.insert_edge(1, 0);   // fold {0,1}: A and B now share an edge
+    CHECK(pk.reachable(0, 3));
+    CHECK(pk.reachable(1, 3));
+
+    pk.remove_edge(0, 3);            // link A gone; link B still joins the components
+    CHECK(pk.reachable(0, 4));
+    pk.remove_edge(1, 4);            // the last link is gone now
+    CHECK_FALSE(pk.reachable(0, 4));
+    CHECK(pk.reachable(0, 1));       // the folded component itself is untouched
+    CHECK(pk.reachable(3, 4));
+}
+
 TEST_CASE("FelinePK: removing an edge inside a component splits it") {
     FelinePK pk;
     for (unsigned v = 0; v < 3; ++v) pk.insert_vertex(v);
@@ -210,4 +249,44 @@ TEST_CASE("FelinePK: remove_edge no-ops on absent edges and unknown vertices") {
 
     pk.remove_edge(0, 1);           // the real removal still works afterwards
     CHECK_FALSE(pk.reachable(0, 1));
+}
+
+TEST_CASE("FelinePK: vertex updates are total, whatever the vertex is connected to") {
+    // 0 -> 1 -> 2 -> 0 is one component, and 2 -> 3 leaves it.
+    FelinePK d;
+    for (auto [a, b] : {std::pair<unsigned, unsigned>{0, 1}, {1, 2}, {2, 0}, {2, 3}}) d.insert_edge(a, b);
+
+    for (unsigned v = 0; v < 4; ++v) d.insert_vertex(v);   // all known: nothing may change
+    CHECK(d.reachable(1, 0));
+    CHECK(d.reachable(0, 3));
+    CHECK_FALSE(d.reachable(3, 0));
+
+    d.remove_vertex(1);                                    // breaks the cycle
+    CHECK_FALSE(d.reachable(1, 1));
+    CHECK_FALSE(d.reachable(0, 2));
+    CHECK(d.reachable(2, 0));
+    CHECK(d.reachable(2, 3));
+
+    d.insert_edge(0, 1);                                   // creates 1 again, with no old edge
+    CHECK(d.reachable(2, 1));
+    CHECK_FALSE(d.reachable(1, 2));
+
+    d.remove_vertex(9);                                    // never existed
+    CHECK(d.reachable(2, 1));
+}
+
+TEST_CASE("FelinePK: an edge entering a component through an absorbed member takes its claims with it") {
+    // The forest is 2 -> 4 -> 1 and 3 -> 0. Adding 4 -> 0 folds {0, 4} with 0 as representative,
+    // but the forest edge 2 -> 4 hangs on the absorbed member, so looking only at the
+    // representative's parent would leave 2 claiming it still reaches 1.
+    FelinePK pk;
+    for (auto [a, b] : {std::pair<unsigned, unsigned>{3, 0}, {0, 4}, {2, 4}, {4, 1}}) pk.insert_edge(a, b);
+    pk.relabel_positive_cut();
+    pk.insert_edge(4, 0);
+    REQUIRE(pk.reachable(2, 1));
+    pk.remove_edge(2, 4);
+    CHECK_FALSE(pk.reachable(2, 1));
+    CHECK_FALSE(pk.reachable(2, 0));
+    CHECK(pk.reachable(3, 1));
+    CHECK(pk.reachable(0, 1));
 }

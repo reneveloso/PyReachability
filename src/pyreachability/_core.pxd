@@ -1,6 +1,7 @@
 # distutils: language = c++
 # C++ declarations shared across the Cython module live here as the project grows.
 from libcpp.vector cimport vector
+from libcpp.utility cimport pair
 from libcpp cimport bool as cbool
 
 cdef extern from "reachability/csr_graph.hpp" namespace "reachability":
@@ -186,10 +187,28 @@ cdef extern from "reachability/optchaincover.hpp" namespace "reachability":
         size_t index_size_bytes()
         int num_chains()
 
+cdef extern from "reachability/dynamic/positive_cut.hpp" namespace "reachability::dynamic":
+    cdef cppclass PositiveCut:
+        size_t labelled_count()
+
 cdef extern from "reachability/dynamic/feline_pk.hpp" namespace "reachability::dynamic":
     ctypedef unsigned int vertex_t
     cdef cppclass FelinePK:
         FelinePK() except +
+        void insert_vertex(vertex_t) except +
+        void remove_vertex(vertex_t) except +
+        void insert_edge(vertex_t, vertex_t) except +
+        void remove_edge(vertex_t, vertex_t) except +
+        cbool reachable(vertex_t, vertex_t) except +
+        void relabel_positive_cut() except +
+        const PositiveCut& positive_cut()
+        size_t index_size_bytes()
+
+cdef extern from "reachability/dynamic/dagger.hpp" namespace "reachability::dynamic":
+    # vertex_t reused from the feline_pk block above -- do not redeclare it.
+    cdef cppclass Dagger:
+        Dagger(int, unsigned int) except +
+        void build(const vector[vertex_t]&, const vector[pair[vertex_t, vertex_t]]&) except +
         void insert_vertex(vertex_t) except +
         void remove_vertex(vertex_t) except +
         void insert_edge(vertex_t, vertex_t) except +
