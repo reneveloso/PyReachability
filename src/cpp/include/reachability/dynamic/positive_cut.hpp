@@ -29,8 +29,11 @@ namespace reachability::dynamic {
 //   - inserting an edge, with or without a fold, is FREE. Both only ever ADD
 //     reachability, so no existing claim can turn false; and since no number moves, no
 //     new claim appears either. Folds are the common structural event, so this matters.
-//   - removing an edge is free unless it drops the LAST E edge backing a forest edge,
-//     which breaks the tree paths reaching into the subtree below it. Those are cut by
+//     Absorbed members keep their place in the forest, though, so the owner has to remember
+//     them (FelinePK::absorbed_) for the next rule to see every forest edge.
+//   - removing an edge is free unless it drops the LAST E edge backing a forest edge, or
+//     several once their heads were folded together, which breaks the tree paths reaching
+//     into the subtrees below. Those are cut by
 //     sliding that subtree out of every ancestor's window (detach_and_shift), which costs
 //     the same walk as dropping it and keeps the claims inside it.
 //   - splitting a component is the dangerous mirror — it REMOVES reachability — and a

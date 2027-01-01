@@ -168,11 +168,12 @@ bool Dagger::reachable(vertex_t u, vertex_t v) {
 }
 
 void Dagger::insert_edge(vertex_t u, vertex_t v) {
-    // Vertices are assumed to already exist (added via build(), or a later
-    // insert_vertex()); r_.find() below asserts this in debug builds, matching
-    // Representative::find's own contract -- this façade does not yet have
-    // insert_vertex (a later task), so there is no "auto-create" bootstrap to offer.
-    //
+    // Missing endpoints are created, as in FelinePK::insert_edge. Without this, find() below
+    // would default-construct parent_[u] = 0 in a release build, making u an alias of
+    // vertex 0 and its component.
+    if (!r_.contains(u)) insert_vertex(u);
+    if (!r_.contains(v)) insert_vertex(v);
+
     // No-op if (u,v) is already in E (mirrors remove_edge's own `if
     // (!g_.has_edge(u,v)) return;` symmetrically). E is a SIMPLE digraph (VertexSet
     // dedups), so mult_[key(s,t)] is only ever meant to count DISTINCT raw (u,v) pairs
@@ -415,9 +416,10 @@ void Dagger::remove_edge(vertex_t u, vertex_t v) {
 }
 
 void Dagger::insert_vertex(vertex_t v) {
-    // Precondition: v is not already known -- r_.make_set below would otherwise
-    // silently re-root an existing vertex's union-find entry (make_set unconditionally
-    // sets parent_[v]=v), corrupting whatever SCC it used to belong to.
+    // Re-inserting must be a no-op: r_.make_set below would otherwise silently re-root an
+    // existing vertex's union-find entry (make_set unconditionally sets parent_[v]=v),
+    // corrupting whatever SCC it used to belong to.
+    if (r_.contains(v)) return;
     r_.make_set(v);
     g_.add_vertex(v);
     g_.dag_add_vertex(v);
@@ -438,11 +440,18 @@ void Dagger::insert_vertex(vertex_t v) {
 }
 
 void Dagger::remove_vertex(vertex_t v) {
-    // Precondition: v is isolated in E (mirrors FelinePK::remove_vertex; the
-    // Cython/Python layer drives edge teardown first). An isolated vertex cannot have
-    // been merged into a larger SCC (a merge only ever happens via insert_edge closing
-    // a cycle, which requires incident edges), so v is necessarily its own singleton
-    // representative here -- Representative::erase's "singleton set only" precondition
+    if (!r_.contains(v)) return;
+    // Take the incident edges down first, through remove_edge, so that components split and
+    // E_DAG shrinks as they would for a caller removing them one by one. Snapshots: each call
+    // edits the very sets being walked. The second is taken after the first loop, so a
+    // self-loop is not visited twice.
+    const std::vector<vertex_t> out(g_.succ(v).begin(), g_.succ(v).end());
+    for (vertex_t w : out) remove_edge(v, w);
+    const std::vector<vertex_t> in(g_.pred(v).begin(), g_.pred(v).end());
+    for (vertex_t w : in) remove_edge(w, v);
+
+    // v is now isolated in E, so the splits above left it as its own singleton
+    // representative, and Representative::erase's "singleton set only" precondition
     // holds. Order mirrors FelinePK::remove_vertex (index/label state torn down before
     // the underlying union-find/graph nodes it was keyed on).
     lab_.erase(v);

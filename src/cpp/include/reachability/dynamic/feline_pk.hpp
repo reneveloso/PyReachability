@@ -14,9 +14,10 @@ namespace reachability::dynamic {
 // Feline-PK façade: maintains (DynamicGraph, Representative, DynIndex) under updates.
 class FelinePK {
 public:
-    // Alg. 7: insert a disconnected vertex (O(1)).
+    // Alg. 7: insert a disconnected vertex (O(1)). No-op if v already exists.
     void insert_vertex(vertex_t v);
-    // Alg. 8: remove a disconnected vertex (O(1)); v must be isolated in E.
+    // Alg. 8 removes a vertex that is already disconnected, in O(1). A vertex that still has
+    // edges loses them first, at the cost of one remove_edge each. No-op if v is unknown.
     void remove_vertex(vertex_t v);
 
     // Alg. 10: insert edge (u, v). Two branches: if the edge closes no cycle the X/Y order
@@ -24,6 +25,7 @@ public:
     //
     // The repair deliberately departs from the thesis's Alg. 10 in two coupled ways — the
     // thesis's line 11 is unsound as written. See feline_pk.cpp and docs/fidelity.md.
+    // Missing endpoints are created; re-inserting an edge is a no-op.
     void insert_edge(vertex_t u, vertex_t v);
 
     // Remove edge (u, v) from the digraph, updating r, E_DAG and the index. If (u,v) is
@@ -87,6 +89,14 @@ private:
     // drained. Folds sum the counts of the edges they collapse; splits recompute them for
     // the new representatives.
     std::unordered_map<uint64_t, int> mult_;
+
+    // For each representative, the members it absorbed in a fold that still hang, in the
+    // positive cut's forest, from a parent outside the component. Together with the
+    // representative itself these are all the forest edges entering the component, so
+    // remove_edge can detach each one that loses its E_DAG edge. Usually empty.
+    std::unordered_map<vertex_t, std::vector<vertex_t>> absorbed_;
+
+    bool hangs_from(vertex_t m, vertex_t a);  // is m's forest parent now in a's component?
 
     int mult_of(uint64_t k) const;            // count of an EXISTING E_DAG edge
     void bump_mult(vertex_t a, vertex_t b);   // one more E edge backs (a,b)

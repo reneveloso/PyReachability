@@ -422,3 +422,27 @@ TEST_CASE("dagger: a childless insert_vertex's floor reflects growth from an ear
     CHECK_FALSE(d.reachable(2,3));
     CHECK_FALSE(d.reachable(3,2));
 }
+
+TEST_CASE("Dagger: vertex updates are total, whatever the vertex is connected to") {
+    // 0 -> 1 -> 2 -> 0 is one component, and 2 -> 3 leaves it.
+    Dagger d(2, 1);
+    d.build({0, 1, 2, 3}, {{0, 1}, {1, 2}, {2, 0}, {2, 3}});
+
+    for (unsigned v = 0; v < 4; ++v) d.insert_vertex(v);   // all known: nothing may change
+    CHECK(d.reachable(1, 0));
+    CHECK(d.reachable(0, 3));
+    CHECK_FALSE(d.reachable(3, 0));
+
+    d.remove_vertex(1);                                    // breaks the cycle
+    CHECK_FALSE(d.reachable(1, 1));
+    CHECK_FALSE(d.reachable(0, 2));
+    CHECK(d.reachable(2, 0));
+    CHECK(d.reachable(2, 3));
+
+    d.insert_edge(0, 1);                                   // creates 1 again, with no old edge
+    CHECK(d.reachable(2, 1));
+    CHECK_FALSE(d.reachable(1, 2));
+
+    d.remove_vertex(9);                                    // never existed
+    CHECK(d.reachable(2, 1));
+}

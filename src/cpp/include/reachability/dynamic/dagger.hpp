@@ -39,9 +39,8 @@ public:
     // estimate's caveats (no accounting for unordered_map/vector per-node overhead).
     std::size_t index_size_bytes() const;
 
-    // Update (paper §5.1): add (u,v) to E. u,v must already be known vertices (added
-    // via build(), or insert_vertex()) -- Representative::find asserts this in debug
-    // builds. s=find(u), t=find(v); s==t is an internal edge (nothing to the
+    // Update (paper §5.1): add (u,v) to E. Missing endpoints are created,
+    // and re-inserting an edge is a no-op. s=find(u), t=find(v); s==t is an internal edge (nothing to the
     // DAG/labels). Otherwise, per Remark 1, the insert merges SCCs iff t already
     // reaches s:
     //   - no cycle: (s,t) is added to E_DAG (bumping its multiplicity), and s's label
@@ -85,7 +84,7 @@ public:
 
     // Update (paper §5.3): add a brand-new vertex `v` (isolated, no incident edges yet
     // -- the caller adds those afterwards via insert_edge(), exactly like build()).
-    // Precondition: `v` is not already known (r_.contains(v) == false). Makes `v` its
+    // No-op if `v` is already known. Makes `v` its
     // own singleton set/DAG node/SCC (size 1), and gives it a fresh label: since it has
     // no children yet, it sits at the bottom-right of every dimension --
     // [lab_.max_end(), lab_.max_end()+1) at the time of the call -- past every existing
@@ -96,14 +95,12 @@ public:
     // façade-side high-water mark could if a growth site forgot to bump it.
     void insert_vertex(vertex_t v);
 
-    // Update (paper §5.3): remove vertex `v`. Precondition: `v` is isolated in E (no
-    // incident edges -- mirrors FelinePK::remove_vertex; the Cython/Python layer drives
-    // edge teardown first) and is therefore necessarily its own singleton
-    // representative (an isolated vertex cannot have been merged into a larger SCC).
+    // Update (paper §5.3): remove vertex `v` and its incident edges, each at the cost of
+    // one remove_edge. No-op if `v` is unknown. Once isolated, `v` is necessarily its own
+    // singleton representative.
     // Drops its label, its DAG node, its union-find entry, its E node, and its
-    // scc_size_ entry -- the reverse of insert_vertex. Querying a removed vertex
-    // afterwards is out of scope here (guarded at the Python layer, same as
-    // FelinePK::remove_vertex).
+    // scc_size_ entry -- the reverse of insert_vertex. A removed vertex reaches
+    // nothing afterwards, not even itself.
     void remove_vertex(vertex_t v);
 
 private:

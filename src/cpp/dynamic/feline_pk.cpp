@@ -192,6 +192,9 @@ static bool reorder_acyclic(DynamicGraph& g, DynIndex& idx, vertex_t a, vertex_t
 }
 
 void FelinePK::insert_vertex(vertex_t v) {
+    // Re-inserting must be a no-op: make_set would pull v out of its component, and
+    // append_isolated would move its coordinates past those of its successors.
+    if (r_.contains(v)) return;
     // Alg. 7: add to V, r(v) = v, append end of X / front of Y.
     g_.add_vertex(v);
     g_.dag_add_vertex(v);
@@ -200,7 +203,17 @@ void FelinePK::insert_vertex(vertex_t v) {
 }
 
 void FelinePK::remove_vertex(vertex_t v) {
-    // Alg. 8: reverse of Alg. 7 (v must be isolated in E and its own representative).
+    if (!r_.contains(v)) return;
+    // Take the incident edges down first, through remove_edge, so that components split and
+    // E_DAG shrinks as they would for a caller removing them one by one. Snapshots: each call
+    // edits the very sets being walked. The second is taken after the first loop, so a
+    // self-loop is not visited twice.
+    const std::vector<vertex_t> out(g_.succ(v).begin(), g_.succ(v).end());
+    for (vertex_t w : out) remove_edge(v, w);
+    const std::vector<vertex_t> in(g_.pred(v).begin(), g_.pred(v).end());
+    for (vertex_t w : in) remove_edge(w, v);
+
+    // Alg. 8: reverse of Alg. 7, which needs v isolated in E and its own representative.
     // v is isolated, so any forest edge it once carried already lost its backing through
     // remove_edge, which invalidated below it — erase_node only has to close the hole v
     // leaves in the forest so later subtree walks still reach whatever hangs under it.
@@ -218,7 +231,17 @@ bool FelinePK::reachable(vertex_t u, vertex_t v) {
     return dyn_reachable(g_, idx_, a, b, &pc_);
 }
 
-void FelinePK::relabel_positive_cut() { pc_.label_all(g_); }
+void FelinePK::relabel_positive_cut() {
+    pc_.label_all(g_);      // labels representatives only, so no absorbed member has one
+    absorbed_.clear();
+}
+
+bool FelinePK::hangs_from(vertex_t m, vertex_t a) {
+    // The recorded parent is compared through find(), because a fold may have absorbed it
+    // since the labelling was built.
+    vertex_t tp;
+    return pc_.tree_parent(m, tp) && r_.contains(tp) && r_.find(tp) == a;
+}
 
 void FelinePK::insert_edge(vertex_t u, vertex_t v) {
     // Endpoints are auto-created if absent, so edges are self-bootstrapping.
@@ -310,6 +333,27 @@ void FelinePK::fold_cycle(vertex_t u, vertex_t v, const std::vector<vertex_t>& v
     }
     g_.dag_add_vertex(rprime);
 
+    // No claim of the positive cut turns false here, but the absorbed members stay in its
+    // forest, and a forest edge that entered one of them now stands for an E_DAG edge into
+    // r'. Remember those members, so that remove_edge can find every forest edge behind the
+    // E_DAG edge it drops. One whose parent is inside the component needs no record: only a
+    // split can falsify that edge, and a split drops the labels of all members.
+    std::vector<vertex_t> entered;
+    for (vertex_t c : cyc) {
+        auto it = absorbed_.find(c);
+        if (it != absorbed_.end()) {
+            if (it->second.size() > entered.size()) entered.swap(it->second);
+            entered.insert(entered.end(), it->second.begin(), it->second.end());
+            absorbed_.erase(it);
+        }
+        if (c != rprime) entered.push_back(c);
+    }
+    entered.erase(std::remove_if(entered.begin(), entered.end(), [&](vertex_t m) {
+        vertex_t tp;
+        return !pc_.tree_parent(m, tp) || hangs_from(m, rprime);
+    }), entered.end());
+    if (!entered.empty()) absorbed_[rprime] = std::move(entered);
+
     // Rewire E_DAG: I -> r' and r' -> O (skip self-loops).
     for (vertex_t p : I) if (p != rprime) g_.dag_add_edge(p, rprime);
     for (vertex_t s : O) if (s != rprime) g_.dag_add_edge(rprime, s);
@@ -386,10 +430,9 @@ void FelinePK::split_component(vertex_t old_rep, vertex_t u, vertex_t v) {
     //   - a claim between two nodes OUTSIDE the component breaks when its tree path ran
     //     THROUGH a member — and that member need not be old_rep, so invalidating only
     //     old_rep's subtree would leave the claim standing and wrong.
-    // Members that were absorbed by an earlier fold carry no label, so this loop is a
-    // handful of misses in the common case. It costs nothing asymptotically either way:
-    // collecting C above is already O(|V|).
+    // It costs nothing asymptotically: collecting C above is already O(|V|).
     for (vertex_t w : C) pc_.invalidate_subtree(w);
+    absorbed_.erase(old_rep);   // none of them is labelled any more
 
     // Disconnect the old representative from the DAG.
     std::vector<std::pair<vertex_t, vertex_t>> to_remove;
@@ -442,18 +485,25 @@ void FelinePK::remove_edge(vertex_t u, vertex_t v) {
         // The DAG edge goes only when the last E edge backing it is gone — which the
         // multiplicity counter answers in O(1), with no scan of the digraph.
         if (!drop_mult(a, b)) {
-            // Nothing backs the E_DAG edge any more, so it goes. If it is the one carrying
-            // b's place in the positive cut's forest, the claims reaching INTO b's subtree
-            // from above lose their tree path — this is one of the only two events that
-            // can invalidate (P). Sliding the subtree out of every ancestor's window kills
+            // Nothing backs the E_DAG edge any more, so it goes. Every forest edge it stood
+            // for goes with it, and the claims reaching from above INTO the subtree below
+            // lose their tree path — this is one of the only two events that can
+            // invalidate (P). Sliding the subtree out of every ancestor's window kills
             // exactly those, at the same cost as dropping it and without discarding the
-            // claims inside it, which the removal did not touch. The recorded parent is
-            // compared through find(), because a fold may have absorbed it into `a` since
-            // the labelling was built.
-            vertex_t tp;
-            if (pc_.tree_parent(b, tp)
-                && (tp == a || (r_.contains(tp) && r_.find(tp) == a))) {
-                pc_.detach_and_shift(b);
+            // claims inside it, which the removal did not touch. There may be several such
+            // forest edges: one into b itself, and one into each member b has absorbed.
+            if (hangs_from(b, a)) pc_.detach_and_shift(b);
+            auto it = absorbed_.find(b);
+            if (it != absorbed_.end()) {
+                auto& entered = it->second;
+                entered.erase(std::remove_if(entered.begin(), entered.end(), [&](vertex_t m) {
+                    vertex_t tp;
+                    if (!pc_.tree_parent(m, tp)) return true;   // label dropped meanwhile
+                    if (!hangs_from(m, a)) return false;
+                    pc_.detach_and_shift(m);
+                    return true;
+                }), entered.end());
+                if (entered.empty()) absorbed_.erase(it);
             }
             g_.dag_remove_edge(a, b);
         }
@@ -469,7 +519,11 @@ std::size_t FelinePK::index_size_bytes() const {
     // ReachabilityIndex requires the property and the benchmark harness reads it.
     const std::size_t mult_bytes =
         mult_.size() * (sizeof(uint64_t) + sizeof(int)) + mult_.bucket_count() * sizeof(void*);
-    return idx_.size_bytes() + r_.size_bytes() + mult_bytes + pc_.size_bytes();
+    std::size_t absorbed_bytes =
+        absorbed_.size() * (sizeof(vertex_t) + sizeof(std::vector<vertex_t>))
+        + absorbed_.bucket_count() * sizeof(void*);
+    for (const auto& kv : absorbed_) absorbed_bytes += kv.second.capacity() * sizeof(vertex_t);
+    return idx_.size_bytes() + r_.size_bytes() + mult_bytes + absorbed_bytes + pc_.size_bytes();
 }
 
 } // namespace reachability::dynamic

@@ -205,7 +205,7 @@ pip install -e . && pytest -v
 The recipe above is for a **static** method: `build` freezes an index that never
 changes again. A **dynamic** method — seeded from a graph, then maintained under
 `insert_edge` / `remove_edge` / `insert_vertex` / `remove_vertex` — follows the same
-eight steps with three differences:
+eight steps with four differences:
 
 - It subclasses [`DynamicReachabilityIndex`](../src/pyreachability/dynamic/base.py)
   (an ABC extending `ReachabilityIndex`), not `ReachabilityIndex` directly.
@@ -218,6 +218,11 @@ eight steps with three differences:
   insertion-only), so a type hierarchy would have to lie about some of them.
 - `build` **seeds** the index rather than freezing it: it establishes the state the
   update operations then evolve, not a read-only artifact.
+- Its updates are **total**: inserting what exists and removing what does not are no-ops, an
+  inserted edge creates its missing endpoints, and a removed vertex takes its edges with it
+  (one `remove_edge` each). Registering the class is enough to have
+  [`tests/test_dynamic_updates.py`](../tests/test_dynamic_updates.py) hold it to that, over
+  all pairs, after every update.
 
 **Substrate.** The C++ for a dynamic method lives under `src/cpp/dynamic/` (e.g.
 [`feline_pk.hpp`/`feline_pk.cpp`](../src/cpp/dynamic/feline_pk.cpp)), parallel to —

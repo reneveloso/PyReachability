@@ -1632,6 +1632,11 @@ cdef class _FelinePKCore:
         cdef vid_t u
         cdef const vid_t* it
         cdef const vid_t* end
+        # Start from an empty index, so that building again replaces the previous graph.
+        cdef FelinePK* fresh = new FelinePK()
+        del self._pk
+        self._pk = fresh
+        self._built = False
         for u in range(n):
             self._pk.insert_vertex(<vertex_t>u)
         for u in range(n):
@@ -1722,9 +1727,13 @@ cdef class _DaggerCore:
     lists into C++ vectors first and calls ``build`` exactly once.
     """
     cdef Dagger* _dag
+    cdef int _d
+    cdef unsigned int _seed
     cdef bint _built
 
     def __cinit__(self, int d, int seed):
+        self._d = d
+        self._seed = <unsigned int>seed
         self._dag = new Dagger(d, <unsigned int>seed)
         self._built = False
 
@@ -1748,6 +1757,11 @@ cdef class _DaggerCore:
             while it != end:
                 edges.push_back(pair[vertex_t, vertex_t](<vertex_t>u, <vertex_t>it[0]))
                 it += 1
+        # Start from an empty index, so that building again replaces the previous graph.
+        cdef Dagger* fresh = new Dagger(self._d, self._seed)
+        del self._dag
+        self._dag = fresh
+        self._built = False
         self._dag.build(vertices, edges)
         self._built = True
 
