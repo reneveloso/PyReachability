@@ -1,25 +1,28 @@
 # =============================================================================
-# HOW TO FILL IN (student) — 2-Hop (Cohen et al.)
-# Paper: docs/2-hop.pdf — open at: page 5, "Figure 1" (solid = graph edges, dashed = hops).
-#  1. edges: transcribe ONLY the solid edges of Figure 1.
-#  2. num_nodes: highest id + 1.
-#  3. queries: pairs covered by the dashed hops (discussed in the text).
-#  (labels=None: the greedy densest-subgraph cover is not deterministic enough
-#   for verbatim comparison; rely on Layers 1–2.)
-#  Validate:  pytest tests/paper_examples/test_runner.py -k twohop -v
-#  If it fails with "transcription error", the error is in YOUR transcription
-#  (graph or labels), not in the library — re-check the figure.
-#  Portuguese guide: README_pt.md in this folder.
+# 2-Hop (Cohen et al.)
+# Paper: docs/2-hop.pdf (the SODA 2002 version) — page 5 (numbered 941), "Figure 1".
+#
+# Graph: the SOLID edges only; the dashed ones are hops, not edges of the graph.
+# Independent check: the Lin/Lout table printed beside the drawing. The paper leaves
+# the self-hops implicit (a vertex is always a hop of itself), so they are added when
+# decoding. Every one of the 42 ordered pairs is then decided by the table, not by the
+# edge list. The graph is cyclic ({c, d, e, f, g} is one SCC).
+# Vertex mapping: a=0, b=1, c=2, d=3, e=4, f=5, g=6
 # =============================================================================
 from _schema import PaperExample
 
+V = "abcdefg"
+LIN = {"a": "", "b": "", "c": "f", "d": "fc", "e": "cf", "f": "dc", "g": "df"}
+LOUT = {"a": "bcd", "b": "fd", "c": "df", "d": "gf", "e": "f", "f": "gce", "g": "c"}
+
 EXAMPLE = PaperExample(
     method="twohop",
-    source="Cohen, Halperin, Kaplan, Zwick, SICOMP 2003 — Reachability and Distance Queries via 2-Hop Labels",
-    figure="Figure 1, p. 5",
+    source="Cohen, Halperin, Kaplan, Zwick, SODA 2002 / SICOMP 2003 — Reachability and Distance Queries via 2-Hop Labels",
+    figure="Figure 1, p. 941 (SODA version)",
     doi="10.1137/S0097539702403098",
-    num_nodes=None,                       # <- STUDENT
-    edges=[],                             # <- STUDENT (verbatim from the figure)
-    queries=[],                           # <- STUDENT (pairs highlighted in the text)
-    labels=None,
+    num_nodes=7,
+    edges=[(V.index(u), V.index(v)) for u, v in
+           ["ab", "ac", "bd", "cd", "ce", "df", "ef", "fg", "gc"]],
+    queries=[(i, j, bool((set(LOUT[u]) | {u}) & (set(LIN[v]) | {v})))
+             for i, u in enumerate(V) for j, v in enumerate(V) if u != v],
 )

@@ -8,10 +8,14 @@
 # of the table's transcribed vertices — the two were copied independently from
 # the same figure, so their agreement is strong evidence of a correct reading.
 #
-# CAUTION (human review welcome):
-#  - Hardest-to-read edges in the figure: 6->13 and 11->12 (in the congested
-#    region between 6, 11 and 13). The cross-check cannot discriminate them
-#    because no transcribed table pair passes exclusively through them.
+# CORRECTION (2027-01-01): the first transcription missed the edge 11->13. The partial
+# table could not reveal it, because no printed row depends on it. Figure 2 (p. 1984) draws
+# the same graph and prints Lout:{13} on vertex 11, and Example 5.1 states that
+# TC^-1(13) = TC^-1(7) + {11}. See dl.py, transcribed separately from that figure; the
+# two files are now required to agree. 6->13 and 11->12, once flagged as hard to
+# read, are plain in both figures at 600-900 dpi.
+#
+# NOTES:
 #  - The Figure 1d table is PARTIAL ("..." row), hence labels.expected holds
 #    only the printed vertices and mode="invariant" (the backbone's FastCover
 #    has tie-breaking freedom, so the built labels may differ from the printed
@@ -33,12 +37,12 @@ EXAMPLE = PaperExample(
         (3, 7), (3, 9),
         (4, 9),
         (5, 6), (5, 10), (5, 11),
-        (6, 7), (6, 13),          # 6->13: see CAUTION above
+        (6, 7), (6, 13),
         (7, 11), (7, 13), (7, 15),
         (8, 7), (8, 15),
         (9, 8), (9, 16),
         (10, 12),
-        (11, 12),                 # 11->12: see CAUTION above
+        (11, 12), (11, 13),       # see CORRECTION above
         (12, 17), (12, 18),
         (13, 12), (13, 14), (13, 18),
         (14, 19),

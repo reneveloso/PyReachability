@@ -7,7 +7,7 @@
 namespace reachability {
 
 // Algorithm 1: two complementary topological orderings of g.
-//   X = a plain topological order (Kahn, FIFO).
+//   X = a DFS-based topological order (reverse post-order from the roots).
 //   Y = Kahn where, among the current roots, we always pop the one with the largest X
 //       (Kornaropoulos heuristic — locally minimizes false-implied paths).
 void Feline::compute_orders(const CSRGraph& g, std::vector<vid_t>& X, std::vector<vid_t>& Y) {
