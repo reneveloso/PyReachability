@@ -1,7 +1,7 @@
 """Label comparators, one per LabelCheck.kind. Every comparator first runs the
 transcription cross-check: the reachability implied by the paper's labels must
 equal the reachability derived from the transcribed edges. A mismatch means the
-student mis-copied the figure — the error is in the data file, not the library."""
+figure was mis-copied — the error is in the data file, not the library."""
 from __future__ import annotations
 
 from _schema import PaperExample

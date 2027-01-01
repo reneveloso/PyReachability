@@ -93,7 +93,7 @@ Status: ✅ implemented · ⬜ planned. Each method is classified by the survey'
 
 ## Status summary
 
-Implemented: 24 methods — **all 22 static plain-reachability techniques of the
+Implemented from the survey: 24 methods — **all 22 static plain-reachability techniques of the
 survey's Table 1** (26 rows total), plus the two baselines the survey discusses
 (online BFS/DFS and materialized TC). The four Table-1 rows not implemented as
 survey methods are exactly those whose contribution is dynamic index maintenance:

@@ -14,8 +14,10 @@ of it, in three layers:
 | 2 — Highlighted queries | the specific pairs the paper's text discusses | if `queries` given |
 | 3 — Printed labels | the built index matches the paper's label figure | if `labels` given |
 
-The filled reference example is [`hl.py`](hl.py) — read it once before filling
-your first stub.
+All the stubs are filled. [`treecover.py`](treecover.py) is a good first read; [`hl.py`](hl.py)
+is the one with Layer 3. `test_printed_indexes.py` complements the runner: it rebuilds index
+contents the papers print (permutation labels, levels, instance tables, coordinates) from the
+transcribed edges, and runs all the catalogued methods, dynamic ones included, on every graph.
 
 ## Quick start
 
@@ -30,7 +32,7 @@ pytest tests/paper_examples/test_runner.py -k treecover -v
 An **unfilled** stub reports (real output):
 
 ```
-SKIPPED [1] tests/paper_examples/test_runner.py:44: stub 'treecover' not
+SKIPPED [1] tests/paper_examples/test_runner.py:44: stub '<method>' not
 filled yet (edges empty) — see README.md in this folder
 ```
 
@@ -48,7 +50,7 @@ from _schema import PaperExample, LabelCheck   # LabelCheck only if you use Laye
 EXAMPLE = PaperExample(
     method="treecover",          # the catalog key — catalog.methods() lists them
     source="Agrawal, Borgida, Jagadish, SIGMOD 1989 — ...",   # human-readable citation
-    figure="Figure 3.3, p. 3",   # exactly which figure you transcribed
+    figure="Figure 3.2, p. 255", # exactly which figure you transcribed
     doi="10.1145/67544.66950",
     num_nodes=5,                 # highest vertex id + 1
     edges=[(0, 1), (0, 2)],      # the figure's edges, verbatim, as (u, v) = u -> v
@@ -86,7 +88,14 @@ but e cannot reach a"*, that becomes:
     queries=[(0, 4, True), (4, 0, False)],
 ```
 
-**4. Run it:**
+**4. Let the paper check your reading.** Layer 1 derives the truth from the edges you typed, so
+on its own it cannot notice a misread arrow. Anything the paper prints about its index can:
+decode it into `queries` (see the intervals in `treecover.py` or the label table in
+`twohop.py`), put a printed closure matrix in `reach` (`pathhop.py`), or rebuild the printed
+index in `test_printed_indexes.py`. If the paper contradicts itself, say so in the header
+under `PAPER SLIP` and add it to the table in `docs/fidelity.md`.
+
+**5. Run it:**
 
 ```bash
 pytest tests/paper_examples/test_runner.py -k <method> -v
@@ -172,20 +181,22 @@ figure). To add one:
 
 1. Get the paper's PDF and find the running-example figure (usually named
    "Figure 1/2 … example").
-2. Copy any unfilled stub (e.g. `treecover.py`), rename to `<catalog-key>.py` —
+2. Copy a filled stub (e.g. `treecover.py`), rename to `<catalog-key>.py` —
    the runner discovers any new `*.py` automatically (names starting with `_`,
    `test_` or `conftest` are excluded).
 3. Update `method`, `source`, `figure`, `doi` and the instruction header.
-4. Fill it following the steps above; unfilled it just SKIPs, so committing a
-   provenance-only stub is fine.
+4. Fill it following the steps above. A stub with empty edges just SKIPs, which also
+   hides its other mistakes (a wrong `method` key went unnoticed that way), so prefer
+   committing it filled. A method may have several files: `feline_fig4.py`.
 
 Checklist before committing a filled stub:
 
 - [ ] every arrowhead direction double-checked;
 - [ ] letter→integer mapping (if any) noted in a comment;
 - [ ] `pytest ... -k <method> -v` passes;
-- [ ] hard-to-read edges flagged in a comment for human review
-      (see the `CAUTION` block in `hl.py` for the pattern).
+- [ ] at least one printed fact, not derived from your edges, checks the graph;
+- [ ] edges that no printed fact supports are flagged in a comment
+      (see `feline.py`).
 
 ## Adding a new label kind (comparators)
 
@@ -204,7 +215,7 @@ method).
   is the thesis (144 pp.) — use the paper.
 - `docs/scarab.pdf` (SCARAB, SIGMOD 2012) is a supporting reference for HL
   (the FastCover backbone); it has no stub of its own.
-- In `docs/ferrari.pdf` the figure captions extract on p. 10 of this PDF
-  version; the figures themselves appear earlier.
+- `docs/ferrari.pdf` (ICDE 2013) has no example graph: its figures are benchmark
+  charts. The example comes from the technical report, arXiv:1211.3375.
 - Tip for dense figures: render at high resolution and read quadrant by
   quadrant, e.g. `pdftoppm -f 5 -l 5 -r 600 -png docs/DL.pdf /tmp/fig`.

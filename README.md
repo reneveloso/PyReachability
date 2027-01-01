@@ -18,7 +18,7 @@ The library has a high-performance **C++17 core** exposed through **Cython** (C+
 **extensible method catalog** (each method is a plug-in implementing one interface), and a
 reproducible, catalog-driven benchmark harness (`benchmarks/run_benchmark.py`).
 
-> **Status:** v0.1.0 — **26 methods** implemented and verified against the BFS/DFS oracle.
+> **Status:** v0.3.0 — **26 methods** implemented and verified against the BFS/DFS oracle.
 > The static half is **all 22 static plain-reachability indexes of the CSUR 2025 survey
 > (Table 1)** plus the two baselines, spanning every static index class — traversal and
 > transitive-closure baselines, interval/tree-cover labeling, the 2-hop family,
@@ -185,8 +185,8 @@ The library is built in milestones, each producing working, tested software:
    survey** (Table 1) plus the two baselines: 24 methods implemented. The method list is
    taken from a peer-reviewed survey, not chosen ad hoc — see
    [`docs/methods.md`](docs/methods.md) for the coverage map.
-5. **First public release** ✅ — PyPI wheels, Zenodo DOI, GitHub Release. Docs site follows
-   in v0.2.0.
+5. **First public release** ✅ — PyPI wheels, Zenodo DOI, GitHub Release. A documentation
+   site is still to come.
 6. **The dynamic half** ✅ — indexes that are *maintained* under updates rather than rebuilt:
    the `DynamicReachabilityIndex` contract (capabilities declared as data, since the published
    methods do not form a clean incremental/fully-dynamic hierarchy), `catalog.methods(kind=...)`,

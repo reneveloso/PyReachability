@@ -7,8 +7,10 @@ ever returns a wrong reachability answer.
 
 > **Executable counterpart:** `tests/paper_examples/` transcribes each paper's
 > running example (graph, highlighted queries and, where printed, the index
-> labels) and asserts the implementation reproduces them. Method files still
-> unfilled are reported as skipped tests.
+> labels) and asserts the implementation reproduces them. It covers 15 methods; the other
+> nine static methods and the two dynamic ones have no example of their own there, but all
+> 26 are run on every transcribed graph. Transcribing the figures also turned up a few
+> [slips in the papers themselves](#slips-in-the-papers-printed-examples).
 
 Where an implementation departs from the paper, the departure is one of four kinds:
 
@@ -241,3 +243,20 @@ DAG edges result, so it is not entered in the summary table above; it is a docum
 known limit (see [`methods.md`](methods.md#beyond-the-survey-dynamic-methods-from-other-sources)
 and [`architecture.md`](architecture.md#dynamic-methods-what-differs)), analogous to
 Feline-PK's own documented `remove_edge` O(|V|) enumeration cost.
+
+## Slips in the papers' printed examples
+
+Transcribing the running examples exposed places where a paper's figure contradicts its own
+text or graph. None affects an algorithm or this library's answers; they are recorded so that
+a reader comparing our tests with the publication knows which side we took, and why.
+
+| Paper | Printed | Contradicted by | We use |
+|---|---|---|---|
+| 3-Hop, Fig. 7 | `o:{19}` on vertex 14 | Section 4 says 9 is added to Lout(14); with {19} the edge 14→9 is not covered | {9} |
+| Chen & Chen, Fig. 1(c) | g has no entry on chain 1 | g→h→e is a path in Fig. 1(a), and h's label has that entry | (1,3) |
+| Chen & Chen, Fig. 2 | C₃(a) = {c} | b is at level 3 and c at level 2 | C₃(a) = {b}, C₂(a) = {c} |
+| DL, Example 5.2 | 13 and 7 "both can reach 25" | no path 13→25 exists in G₀, and Fig. 2(c) does not put 13 in Lin(25) | only 7 reaches 25 |
+| PReaCH, Fig. 2 (arXiv version) | backward levels −1 for 17 and −2 for 2 | 2→17→10→6 is a path, so the definition gives −2 and −3 | the definition |
+
+The FERRARI paper (ICDE 2013) prints no example graph; ours comes from the authors' technical
+report, arXiv:1211.3375.

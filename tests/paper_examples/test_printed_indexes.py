@@ -136,6 +136,21 @@ def test_optchain_figure_2_and_chain_count():
     assert idx.num_chains() == len(m.CHAINS) == 3
 
 
+@pytest.mark.parametrize("n", [3, 5, 10, 40])
+def test_treecover_reaches_agrawal_optimum(n):
+    """Figure 3.3, a family of graphs on a0..a(2n): the tree cover in (a) needs n^2 + n + 1
+    intervals, "whereas the optimal spanning tree cover [...] requires only 3n intervals"."""
+    edges = ([(0, i) for i in range(1, 2 * n, 2)]
+             + [(i, i + 1) for i in range(1, 2 * n, 2)]
+             + [(i, i + 2) for i in range(1, 2 * n - 1)])
+    e = np.array(edges, dtype=np.int32)
+    idx = catalog.get("treecover")()
+    idx.build(Graph.from_edges(e[:, 0], e[:, 1], num_nodes=2 * n + 1))
+    per_vertex = 4 + 4                       # postorder number + component id
+    intervals, rest = divmod(idx.index_size_bytes - per_vertex * (2 * n + 1), 2 * 4)
+    assert (intervals, rest) == (3 * n, 0)
+
+
 def _graph(ex, edges=None):
     e = np.array(ex.edges if edges is None else edges, dtype=np.int32).reshape(-1, 2)
     return Graph.from_edges(e[:, 0], e[:, 1], num_nodes=ex.num_nodes)
