@@ -20,7 +20,8 @@ class FelinePK(DynamicReachabilityIndex):
 
     Provenance: this is **not** one of the survey's Table 1 techniques. It is the
     incremental Feline of the author's thesis (Algs. 6-10, Sec. 4.1) —
-    R. R. Veloso, *Consultas de alcancabilidade em grafos muito grandes*.
+    R. R. Veloso, *Feline: um método de indexação para consultas de alcançabilidade em
+    grandes grafos estáticos e dinâmicos*, UFMG, 2015.
     The static FELINE it extends is Veloso, Cerf, Meira Jr. & Zaki, EDBT 2014.
 
     Examples
