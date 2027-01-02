@@ -24,7 +24,7 @@ reproducible, catalog-driven benchmark harness (`benchmarks/run_benchmark.py`).
 > transitive-closure baselines, interval/tree-cover labeling, the 2-hop family,
 > approximate transitive closure, and chain covers. Plus **two dynamic methods**,
 > `FelinePK` and `Dagger` — each seeded from a graph, then maintained under edge/vertex
-> insertions and deletions — from outside the survey; see
+> insertions and deletions — counted apart from the survey's static techniques; see
 > [`docs/methods.md`](docs/methods.md#beyond-the-survey-dynamic-methods-from-other-sources)
 > for their provenance. See the [Roadmap](#roadmap) for what's next.
 
@@ -32,7 +32,7 @@ reproducible, catalog-driven benchmark harness (`benchmarks/run_benchmark.py`).
 
 ## Installation
 
-From PyPI (wheels for Linux/macOS/Windows, Python 3.9–3.13):
+From PyPI (pre-built wheels for Linux/macOS/Windows, Python 3.9–3.13; no compiler needed):
 
 ```bash
 pip install pyreachability
@@ -51,9 +51,6 @@ For development (editable install + test extras):
 ```bash
 pip install -e ".[test]"
 ```
-
-Pre-built wheels on PyPI (`pip install pyreachability`, no compiler needed) are planned for a
-later milestone.
 
 ## Quickstart
 
@@ -117,22 +114,48 @@ catalog.methods(kind="static")     # the 24 build-once-then-read-only methods
 catalog.methods(kind="dynamic")    # ['dagger', 'feline-pk']
 ```
 
-Dynamic methods live in their own subpackage — the import says which half you are in:
+Dynamic methods live in their own subpackage — the import says which half you are in. They are
+built from a graph like the others, and then follow it as it changes, without being rebuilt:
 
 ```python
 from pyreachability.dynamic import FelinePK, Dagger
+
+edges = np.array([[0, 1], [1, 2], [2, 0]], dtype=np.int32)
+g = Graph.from_edges(edges, num_nodes=4)
+
+idx = FelinePK()           # or Dagger()
+idx.build(g)
+idx.query(0, 3)            # False (3 is isolated)
+
+idx.insert_edge(2, 3)
+idx.query(0, 3)            # True  (0 -> 1 -> 2 -> 3)
+
+idx.remove_edge(1, 2)      # breaks the cycle 0 -> 1 -> 2 -> 0
+idx.query(0, 3)            # False
 ```
 
-A runnable version of this walkthrough lives in [`examples/quickstart.py`](examples/quickstart.py).
+`insert_vertex`, `remove_vertex`, and `insert_edges` (many edges at once) complete the update
+operations. Updates change the index, not the `Graph` it was built from.
+
+A runnable version of the basics lives in [`examples/quickstart.py`](examples/quickstart.py).
 
 ## Methods
 
 Every method implements the same [`ReachabilityIndex`](src/pyreachability/base.py) interface
 (`build` / `query` / `query_batch` / `index_size_bytes`) and is registered in the catalog.
-A method only enters the library if it has a peer-reviewed publication.
+A static index only enters the library if it has a peer-reviewed publication. The two dynamic
+methods do not meet that rule: one comes from a PhD thesis and the other from an arXiv preprint,
+so they are listed separately, with that provenance stated.
 
 Each **Reference** cell names the source and links (`[N]`) to its full citation in
 [References](#references).
+
+See [`docs/architecture.md`](docs/architecture.md) for how the pieces fit together and how to
+add a new method to the catalog, [`docs/fidelity.md`](docs/fidelity.md) for how faithfully each
+method follows its source publication, and [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md) for contributor
+conventions, the method inclusion policy, and verified references.
+
+### Static
 
 | Method | Family | Status | Reference |
 |---|---|---|---|
@@ -163,12 +186,27 @@ Each **Reference** cell names the source and links (`[N]`) to its full citation 
 
 Together these cover all 22 static plain-reachability indexes of the CSUR 2025 survey's
 Table 1, plus the two baselines — see [`docs/methods.md`](docs/methods.md) for the
-source-backed coverage map (including why the four dynamic-only rows are deferred).
+source-backed coverage map, including the survey's four dynamic-only rows.
 
-See [`docs/architecture.md`](docs/architecture.md) for how the pieces fit together and how to
-add a new method to the catalog, [`docs/fidelity.md`](docs/fidelity.md) for how faithfully each
-method follows its source publication, and [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md) for contributor
-conventions, the method inclusion policy, and verified references.
+### Dynamic
+
+These also implement [`DynamicReachabilityIndex`](src/pyreachability/dynamic/base.py), which adds
+the update operations.
+
+| Method | Family | Status | Reference |
+|---|---|---|---|
+| `FelinePK` | `FELINE`, maintained under edge and vertex updates | ✅ implemented | Veloso, PhD thesis, UFMG 2015 [[24]](#ref-24) |
+| `Dagger` | `GRAIL`, maintained under edge and vertex updates | ✅ implemented | Yıldırım, Chaoji, Zaki, arXiv preprint 2013 [[25]](#ref-25) |
+
+### How the answers are checked
+
+- **Against an exact search.** Property-based tests compare every method, on random graphs with
+  and without cycles, with an exact search written separately in plain Python. For the dynamic
+  methods, all pairs of vertices are compared after every single update.
+- **Against the publications.** The test suite transcribes 18 worked examples printed in the
+  papers behind 15 of the methods, and checks each transcription against the labels, intervals,
+  or coordinates printed beside it. All 26 methods then answer every query on each of these
+  graphs — see [`tests/paper_examples/`](tests/paper_examples/README.md).
 
 ## Roadmap
 
@@ -179,7 +217,7 @@ The library is built in milestones, each producing working, tested software:
 2. **Representative methods** ✅ — `GRAIL`, `TC`, `TreeCover`, `FELINE`, `PLL` (one+ per index
    class of the survey, plus the baselines).
 3. **Benchmark harness + datasets** ✅ — `benchmarks/run_benchmark.py` compares build time,
-   index size, and query time across all methods vs the BFS/DFS oracle on standard DAGs
+   index size, and query time across the static methods vs the BFS/DFS oracle on standard DAGs
    (`bash benchmarks/fetch_datasets.sh`).
 4. **Comprehensive catalog** ✅ — **all 22 static plain-reachability indexes of the CSUR 2025
    survey** (Table 1) plus the two baselines: 24 methods implemented. The method list is
@@ -195,17 +233,17 @@ The library is built in milestones, each producing working, tested software:
    freezing.
 
 `Dagger` (GRAIL made dynamic — Yıldırım, Chaoji, Zaki, arXiv:1301.0977, 2013) is, like
-`FelinePK`, from outside the survey: it is an arXiv preprint, not a peer-reviewed Table 1
-technique, and its reference code is GPL v3 against this project's MIT licence, so it was
-written from the paper as the source of truth, with the reference code consulted only as an
-oracle (author-authorized) — see [`docs/methods.md`](docs/methods.md#beyond-the-survey-dynamic-methods-from-other-sources)
+`FelinePK`, counted apart from the survey's static techniques: the survey lists it among its
+dynamic-only rows, but it is an arXiv preprint, not a peer-reviewed publication. Its reference
+code is GPL v3 against this project's MIT licence, so it was written from the paper as the
+source of truth, with the reference code consulted only as an oracle (author-authorized) — see
+[`docs/methods.md`](docs/methods.md#beyond-the-survey-dynamic-methods-from-other-sources)
 for its provenance and [`docs/fidelity.md`](docs/fidelity.md#dagger--single-node-scc-labels-are-not-omitted)
 for its one deliberate space/simplicity trade-off.
 
-Still ahead: the survey's four dynamic-only Table 1 rows — U2-hop, DBL, and HOPI remain
-unimplemented (DAGGER, the fourth, is now implemented above, outside the Table 1 count) — all
-fully dynamic except DBL, which is insertion-only; and label-constrained / path-constrained
-reachability (edge-labeled graphs, the survey's Table 2). See
+Still ahead: the other three dynamic-only rows of the survey's Table 1 — U2-hop, DBL, and HOPI,
+all fully dynamic except DBL, which is insertion-only; updates in the benchmark harness; and
+label-constrained / path-constrained reachability (edge-labeled graphs, the survey's Table 2). See
 [`docs/methods.md`](docs/methods.md) for per-method citations and caveats.
 
 ## Benchmarks
@@ -215,10 +253,11 @@ bash benchmarks/fetch_datasets.sh                     # standard SIGMOD'08 DAGs 
 python benchmarks/run_benchmark.py benchmarks/data/*.gra --csv results.csv
 ```
 
-The harness builds every catalog method on each graph and reports construction time, index size,
-and average query time on random pairs, checking each method against the BFS/DFS oracle. Methods
-with super-linear construction are capped to smaller graphs (shown as `skip`); a tiny all-methods
-graph can be generated with `python benchmarks/make_synthetic.py`.
+The harness builds every static method on each graph and reports construction time, index size,
+and average query time on random pairs, checking each method against the BFS/DFS oracle. It does
+not measure the dynamic methods yet. Methods with super-linear construction are capped to smaller
+graphs (shown as `skip`); a tiny graph that every static method can index can be generated with
+`python benchmarks/make_synthetic.py`.
 
 ## Development
 
@@ -233,7 +272,7 @@ cmake --build build-cpp --target cpp_tests
 ```
 
 CI runs the suite on Ubuntu for every push to `main`; the full Linux/macOS/Windows ×
-Python 3.9–3.13 matrix runs on pull requests and manual dispatches.
+Python 3.9/3.11/3.13 matrix runs on pull requests and manual dispatches.
 
 ## Citing
 
@@ -243,8 +282,8 @@ reference will be added on publication.
 
 ## References
 
-Every catalog method follows a peer-reviewed publication. The [Methods](#methods) table
-links each method to its entry below.
+The [Methods](#methods) tables link each method to its entry below. Entries 24 and 25, the
+sources of the dynamic methods, are a PhD thesis and a preprint.
 
 <a id="ref-1"></a>[1] T. H. Cormen, C. E. Leiserson, R. L. Rivest, and C. Stein. *Introduction to Algorithms*, 3rd ed. MIT Press, 2009.
 
@@ -291,6 +330,10 @@ links each method to its entry below.
 <a id="ref-22"></a>[22] H. Wei, J. X. Yu, C. Lu, and R. Jin. Reachability querying: An independent permutation labeling approach. *PVLDB*, 7(12):1191–1202, 2014. doi:10.14778/2732977.2732992
 
 <a id="ref-23"></a>[23] Y. Chen and Y. Chen. An efficient algorithm for answering graph reachability queries. In *IEEE ICDE*, pp. 893–902, 2008. doi:10.1109/ICDE.2008.4497498
+
+<a id="ref-24"></a>[24] R. R. Veloso. *Feline: um método de indexação para consultas de alcançabilidade em grandes grafos estáticos e dinâmicos*. PhD thesis, Universidade Federal de Minas Gerais, 2015. (In Portuguese.)
+
+<a id="ref-25"></a>[25] H. Yıldırım, V. Chaoji, and M. J. Zaki. DAGGER: A scalable index for reachability queries in large dynamic graphs. arXiv:1301.0977, 2013.
 
 ## License
 
